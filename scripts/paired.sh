@@ -74,7 +74,6 @@ case "$action" in
         fi
         ;;
     pipeline)
-        match=()
         failed() {
             echo "Failed $run" >> "$run/train.log"
             if [[ $dataset == both && $tag == IRDST-H ]]; then
@@ -87,11 +86,15 @@ case "$action" in
             [[ -d $run && ! -e $run/config.json ]] || usage
             {
                 echo "Starting $tag"
-                "$py" "$entry" train "$tag" "$@" --save_dir "$run" "${match[@]}"
+                # Older Bash treats an empty array as unset under set -u.
+                cmd=("$py" "$entry" train "$tag" "$@" --save_dir "$run")
+                if [[ $dataset == both && $tag == IRSTD-UAV ]]; then
+                    cmd+=(--match_config "runs/IRDST-H/$name/config.json")
+                fi
+                "${cmd[@]}"
                 evaluate eval "$@"
                 echo "Finished $run"
             } >> "$run/train.log" 2>&1
-            match=(--match_config "$run/config.json")
         done
         ;;
     status|val|eval)
