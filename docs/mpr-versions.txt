@@ -1,0 +1,14 @@
+# Source mpr environment, for comparison only. Install via requirements.txt.
+# Python 3.12.16
+torch==2.14.1+cu126
+torchvision==0.29.1+cu126
+numpy==2.5.4
+opencv-python==5.1.0.95
+Pillow==13.0.0
+scipy==1.18.1
+tqdm==4.70.2
+pycocotools==2.0.11
+thop==0.1.1-2209072238
+matplotlib==3.11.2
+tensorboard==2.22.0
+torch-dct==0.1.6

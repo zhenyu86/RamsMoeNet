@@ -1,0 +1,5 @@
+weights: model_data/checkpoints/IRDST-H/IRDST-H_best.pth
+mAP50: 0.6248
+Precision: 0.7665
+Recall: 0.8291
+F1: 0.7966

@@ -1,0 +1,5 @@
+weights: model_data/checkpoints/IRSTD-UAV/IRSTD-UAV_best.pth
+mAP50: 0.9514
+Precision: 0.9952
+Recall: 0.9636
+F1: 0.9791

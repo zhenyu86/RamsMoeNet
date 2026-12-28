@@ -1,0 +1,119 @@
+"""Synthetic CPU regression tests for the paired model. Never opens benchmark imagery."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import torch
+
+from nets.mixture import MixtureRAMS
+from nets.mixture_loss import mixture_loss
+from nets.rams_v8 import load_v8
+from utils.mixture import CandidateBank, candidate_features
+from utils.proposals import ProposalBank
+from utils.recovery import reference_features, combine
+from utils.data import suppress
+from run_moe import multiscale_loss
+
+
+def verifier_checks(model):
+    detector = model.reference.base.detector
+    detector.verifier.requires_grad_(True)
+    x = torch.randn(2, 3, 4, 96, 128)
+    raw = detector(x, torch.rand_like(x))
+    loss = multiscale_loss(raw, x.shape[-2:], [torch.empty(0, 5)] * len(x))
+    assert torch.isfinite(loss)
+    loss.backward()
+    for layer in detector.verifier.score:
+        grad = layer[-1].weight.grad
+        assert torch.isfinite(grad).all() and grad.abs().sum() > 0
+    detector.verifier.requires_grad_(False)
+    model.zero_grad(set_to_none=True)
+
+
+def head_checks(model):
+    paths = ["a/0.png", "a/1.png", "a/3.png", "b/0.png"]
+    raw = torch.zeros(4, 5, 16, 24)
+    raw[:, 0] = -30
+    raw[:, 0, 6, 9] = 4.
+    ref = torch.zeros(4, 2, 11)
+    signal = torch.randn(4, 8, 64, 96)
+    signal[1] = signal[0]
+    boxes, features, crops = candidate_features(ref, raw, model.search, signal)
+    # No native boxes. The independent peaks must survive and form a trajectory.
+    assert features[:, :2, 0].count_nonzero() == 0 and (features[:, 2, 0] > 0).all()
+    empty = torch.empty(0, 4)
+    truth = [boxes[0, 2:3], empty, torch.cat((boxes[2, 2:3], boxes[2, 2:3]+10)), empty]
+    bank = CandidateBank(paths, boxes, features, crops, torch.zeros(4, 2), "cpu", truth)
+    assert bank.paths[1, 2, 0, 0] > 0
+    assert bank.paths[[0, 2, 3]].count_nonzero() == 0
+    inputs = bank.batch(torch.arange(4), "cpu")
+    result = model(*inputs)
+    _, logits, gate, _ = result
+    torch.testing.assert_close(gate.sum(-1), torch.ones_like(logits))
+    assert (logits[:, :2] == -30).all() and gate.std(1).mean() > 0
+    loss = mixture_loss(result, inputs, bank.quality, bank.target, bank.groups)
+    assert torch.isfinite(loss)
+    loss.backward()
+    for name, param in model.mixture.named_parameters():
+        assert param.grad is not None and torch.isfinite(param.grad).all(), name
+    for layer in (model.mixture.appearance, model.mixture.motion, model.mixture.track, model.mixture.router):
+        assert layer[-1].weight.grad.abs().sum() > 0
+    blank = tuple(torch.zeros_like(x) for x in inputs)
+    out = model(*blank)
+    assert torch.isfinite(mixture_loss(out, blank, bank.quality*0, bank.target*0, bank.groups))
+    assert not suppress(out[0].detach(), out[1].detach().sigmoid())[1].any()
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp, "test.pth")
+        torch.save(model.state_dict(), path)
+        clone = MixtureRAMS().eval()
+        clone.load_state_dict(torch.load(path, weights_only=True), strict=True)
+        torch.testing.assert_close(clone(*inputs), result)
+
+
+@torch.no_grad()
+def check_transfer(model, path, width):
+    old = load_v8(path).eval()
+    x = torch.randn(2, 3, 4, 96, width)
+    motion = torch.rand_like(x)
+    paths = ["a/0.bmp", "a/1.bmp"]
+    trace = []
+    hooks = [module.register_forward_hook(lambda m, x, y, name=name: trace.append(name))
+             for name, module in model.named_modules() if not list(module.children())]
+
+    def extract(net):
+        p, crops, drift = net.reference.extract(x, motion)
+        p[:, 0, :5] = torch.tensor([25., 30., 8., 8., .6])
+        bank = ProposalBank(paths, p, crops, drift, None)
+        bank.matched = None
+        ref = reference_features(net.reference, bank, paths, 2, "cpu")
+        return ref, *net.search(x, motion)
+
+    ref, raw, signal = extract(model)
+    old_ref, old_raw, old_signal = extract(old)
+    torch.testing.assert_close((ref, raw, signal), (old_ref, old_raw, old_signal), atol=2e-5, rtol=1e-5)
+    boxes, features, crops = candidate_features(ref, raw, model.search, signal)
+    actual = suppress(boxes, features[..., 0])
+    expected = combine(old_ref, old_raw, old.search, old_signal, [1.])[0]
+    torch.testing.assert_close(actual, expected, atol=2e-5, rtol=1e-5)
+    model(boxes, features, crops, torch.zeros(*boxes.shape[:2], 5, 5))
+    for hook in hooks:
+        hook.remove()
+    return trace
+
+
+if __name__ == "__main__":
+    torch.set_num_threads(2)
+    previous = None
+    for tag, width in (("IRDST-H", 96), ("IRSTD-UAV", 128)):
+        torch.manual_seed(2023)
+        model = MixtureRAMS().eval()
+        path = Path("runs", tag, "v8-01/weights/best.pth")
+        model.warm_start(path)
+        identity = model.identity()
+        trace = check_transfer(model, path, width)
+        current = (identity["architecture"], identity["expert_init"], trace)
+        assert previous is None or current == previous
+        previous = current
+        verifier_checks(model)
+        head_checks(model)
+        print(tag, identity["parameters"], len(trace), "layer calls passed")
+    print("Mixture checks passed")

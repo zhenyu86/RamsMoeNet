@@ -1,0 +1,16 @@
+# Python 3.12 recommended. Install torch and torchvision together first.
+# Example for the CUDA 12.6 wheel index (see README.md for other GPUs):
+# python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
+# python -m pip install -r requirements.txt
+torch>=2.0
+torchvision>=0.15
+numpy>=1.24
+opencv-python>=4.8
+Pillow>=9.0
+scipy>=1.10
+tqdm>=4.60
+pycocotools>=2.0.6
+thop>=0.1.1
+matplotlib>=3.7
+tensorboard>=2.12
+torch-dct>=0.1.6
