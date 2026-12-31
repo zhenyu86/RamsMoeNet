@@ -73,7 +73,6 @@ def validate(run, tag, report):
             state["epoch"] != report["summary"]["best_epoch"] or
             state["identity"] != cfg["settings"]["model"] or not state["model"]):
         raise ValueError(f"最优权重身份或轮次错误 {run}")
-    return cfg
 
 
 def check_idle(folder):
@@ -97,7 +96,7 @@ def plan():
             raise ValueError(f"正式目录已存在 {folder / NAME}")
         base = REPORTS / tag / NAME
         report = json.loads(read(ROOT / base, "training.json"))
-        cfg = validate(run, tag, report)
+        validate(run, tag, report)
         runs[tag] = run
         archive[base / BEST] = run / BEST
         print(tag, run.name, "最佳轮次", report["summary"]["best_epoch"],
@@ -174,7 +173,6 @@ def publish(files, remote=REMOTE):
             if digest(verify / rel) != hashes[str(rel)] or digest(src) != hashes[str(rel)]:
                 raise ValueError(f"同步校验失败 {rel}")
         print("已重新下载并校验", git(verify, "rev-parse", "--short", "HEAD"))
-    return hashes
 
 
 def restore():
@@ -212,6 +210,9 @@ def main():
     if input("> ").strip() != "ARCHIVE":
         return
     publish(files)
+    git(ROOT, "pull", "--ff-only", "origin", "main")
+    if not (ROOT / MANIFEST).is_file():
+        raise RuntimeError("本地同步失败，已停止清理")
     for tag, run in runs.items():
         check_idle(run)
         if run.name != NAME:
@@ -222,7 +223,7 @@ def main():
             raise RuntimeError(f"目录发生变化，暂停清理 {item}")
     for item in obsolete:
         shutil.rmtree(item)
-    print("整理完成。执行 git pull --ff-only origin main 同步正式归档。")
+    print("整理完成。已同步本机正式归档。")
 
 
 if __name__ == "__main__":
