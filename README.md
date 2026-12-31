@@ -153,3 +153,17 @@ cat runs/IRSTD-UAV/moe-01/eval/val/comparison.csv
 | eval/划分/expert_usage.json、experts_by_video.csv | 专家平均权重与分视频权重。无保留框时，分视频均值留空 |
 
 门控均值只能说明模型如何分配权重。要判断专家是否提高精度，请同时查看第 0 轮与训练后的验证记录。此前的 [V7](docs/V7.md)、[V8](docs/V8.md) 和 [Unified](docs/Unified.md) 仍可单独查看。可用 `python -m scripts.check_moe` 执行合成输入检查。
+
+## 从训练机同步实验结果
+
+在训练机的项目根目录执行以下命令。需要能通过 SSH 写入私有仓库。无需 GPU 或额外的 Python 库。
+
+```bash
+python scripts/sync_results.py --push
+```
+
+默认查找两个数据集下所有 MoE 实验。只同步指定实验时使用 `python scripts/sync_results.py moe-03 --push`，去掉 `--push` 可以只预览。请在训练结束或进程停止后执行。中断的实验会保留已有的有效指标。缺少正式评测时会提示，不能把训练中的最佳验证值当作测试结果。
+
+同步工具在临时目录从私有仓库 main 分支重新检出，只提交 `docs/results/<数据集>/<实验名>/` 下的报告。它不使用训练机的暂存区和提交历史，不改动 runs。未配置 Git 提交身份时，报告提交使用 RamsMoeNet Reports 和 reports@localhost。重复同步相同内容不产生新提交。遇到同名实验的评测冲突会停止。
+
+回到开发机的项目根目录执行 `git pull --ff-only origin main`。在 `training.json` 中查看训练参数、每轮损失、验证指标、分视频表现及专家使用情况。正式评测分别在 IRDST-H 的 `eval/test/` 和 IRSTD-UAV 的 `eval/val/`。评测文件包括指标、对比表、PR 曲线、专家统计和逐帧预测。逐帧预测只包含图像编号、类别编号、预测框和分数。数据集、原图、标注、权重、完整命令行和原始训练日志留在训练机。
