@@ -28,13 +28,15 @@ def parse():
     p.add_argument("dataset", choices=["IRDST-H", "IRSTD-UAV"])
     p.add_argument("--save_dir", required=True)
     p.add_argument("--match_config")
-    p.add_argument("--batch_size", type=int, default=128)
-    p.add_argument("--rank_batch", type=int, default=128)
+    p.add_argument("--batch_size", type=int, default=None)
+    p.add_argument("--rank_batch", type=int, default=32)
     p.add_argument("--epochs", type=int, default=8)
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--num_workers", type=int, default=2 if torch.cuda.is_available() else 0)
     p.add_argument("--seed", type=int, default=2023)
     args = p.parse_args()
+    if args.batch_size is None:
+        args.batch_size = 256 if args.dataset == "IRDST-H" else 128
     if min(args.batch_size, args.rank_batch, args.epochs, args.lr) <= 0 or args.num_workers < 0:
         p.error("invalid training settings")
     return args
@@ -57,7 +59,7 @@ def initialise(args):
           "new verifier tensors", args.fresh_verifier_tensors)
     if args.match_config:
         other = json.loads(Path(args.match_config).read_text())["settings"]
-        for key in ("seed", "lr", "batch_size", "rank_batch", "epochs", "num_workers"):
+        for key in ("seed", "lr", "rank_batch", "epochs", "num_workers"):
             if other[key] != getattr(args, key):
                 raise ValueError(f"Paired run differs in {key}")
         for key in ("architecture", "expert_init", "parameters"):
@@ -122,20 +124,13 @@ def adapt_detector(model, args, device):
 def adapt_graph(model, args, bank, device):
     ranker = model.reference.base.ranker
 
-    # Chunk only the quadratic graph activations. Compute one global loss and
-    # optimizer update per requested batch, including the final partial batch.
-    cap = max(1, 128000 // bank.p.size(1)**2)
-
     def objective(rows):
-        scores = []
-        for chunk in rows.split(cap):
-            p, x, past, drift, valid, appearance = bank.batch(chunk, device)
-            logits, _, _ = ranker(p[..., :8], x[:, :, :3], past[..., :8], drift, valid, appearance)
-            scores.append(logits)
-        return verify_loss(torch.cat(scores), bank.quality[rows].to(device),
-                           (bank.p[rows, :, 4] > 0).to(device))
+        p, x, past, drift, valid, appearance = bank.batch(rows, device)
+        logits = ranker(p[..., :8], x[:, :, :3], past[..., :8], drift, valid, appearance)[0]
+        return verify_loss(logits, bank.quality[rows].to(device), p[..., 4] > 0)
 
-    batches = torch.randperm(len(bank)).split(args.rank_batch)
+    cap = max(1, 128000 // bank.p.size(1)**2)
+    batches = torch.randperm(len(bank)).split(min(args.rank_batch, cap))
     adapt([ranker.out, ranker.competition], batches, objective, args.lr, "Trajectory graph")
 
 
@@ -149,7 +144,7 @@ def predict(model, bank, args, device, *, baseline=False, report=None):
             boxes.append(inputs[0].cpu())
             scores.append(inputs[1][..., 0].cpu())
         else:
-            b, logits, gate, _, _ = model(*inputs)
+            b, logits, gate, _ = model(*inputs)
             boxes.append(b.cpu())
             scores.append(logits.sigmoid().masked_fill(inputs[1][..., 0] <= 0, 0.).cpu())
             gates.append(gate.cpu())
@@ -190,7 +185,7 @@ class Selection(VideoValidation):
         videos = self.by_video(ev.detections)
         ev.reset()
         macro = float(np.mean(list(videos.values()))) if videos else 0.
-        score = ap50
+        score = .9 * ap50 + .1 * macro
         if not np.isfinite([ap, ap50, ap75, macro]).all():
             raise ValueError("Nonfinite validation metrics")
         print(f"Epoch {epoch} AP50={ap50:.5f} AP75={ap75:.5f} AP={ap:.5f} "
@@ -207,7 +202,7 @@ class Selection(VideoValidation):
         with self.gates.open("a") as f:
             print(epoch, *usage, sep=",", file=f)
         print("Mean expert weights on retained boxes", usage[3:])
-        key = (ap50, ap75, macro, ap)
+        key = (score, ap50, ap75, ap)
         improved = self.best is None or key > self.best
         if improved:
             self.best = key

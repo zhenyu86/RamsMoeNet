@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import torch
 
 from nets.mixture import MixtureRAMS
-from nets.mixture_loss import mixture_loss, perturb
+from nets.mixture_loss import mixture_loss
 from utils.mixture import CandidateBank, candidate_features
 from utils.proposals import ProposalBank
 from utils.recovery import reference_features
@@ -36,20 +36,17 @@ def head_checks(model):
     ref = torch.zeros(4, 2, 11)
     signal = torch.randn(4, 8, 64, 96)
     signal[1] = signal[0]
-    boxes, features, crops, detail = candidate_features(ref, raw, model.search, signal)
+    boxes, features, crops = candidate_features(ref, raw, model.search, signal)
     # No native boxes. The independent peaks must survive and form a trajectory.
     assert features[:, :2, 0].count_nonzero() == 0 and (features[:, 2, 0] > 0).all()
     empty = torch.empty(0, 4)
     truth = [boxes[0, 2:3], empty, torch.cat((boxes[2, 2:3], boxes[2, 2:3]+10)), empty]
-    bank = CandidateBank(paths, boxes, features, crops, detail, torch.zeros(4, 2), "cpu", truth)
+    bank = CandidateBank(paths, boxes, features, crops, torch.zeros(4, 2), "cpu", truth)
     assert bank.paths[1, 2, 0, 0] > 0
     assert bank.paths[[0, 2, 3]].count_nonzero() == 0
     inputs = bank.batch(torch.arange(4), "cpu")
     result = model(*inputs)
-    refined, logits, gate, _, confidence = result
-    torch.testing.assert_close(refined, boxes)
-    assert detail.shape == (*boxes.shape[:2], 2, 11, 11)
-    assert confidence.shape == logits.shape
+    _, logits, gate, _ = result
     torch.testing.assert_close(gate.sum(-1), torch.ones_like(logits))
     assert (logits[:, :2] == -30).all() and gate.std(1).mean() > 0
     loss = mixture_loss(result, inputs, bank.quality, bank.target, bank.groups)
@@ -59,17 +56,6 @@ def head_checks(model):
         assert param.grad is not None and torch.isfinite(param.grad).all(), name
     for layer in (model.mixture.appearance, model.mixture.motion, model.mixture.track, model.mixture.router):
         assert layer[-1].weight.grad.abs().sum() > 0
-    model.mixture.train()
-    model.zero_grad(set_to_none=True)
-    shifted = bank.target.clone()
-    shifted[..., 0] += .4
-    augmented = perturb(inputs, bank.quality)
-    loss = mixture_loss(model(*augmented), augmented, bank.quality, shifted, bank.groups)
-    loss.backward()
-    gradient = model.mixture.alignment.predict[-1].weight.grad
-    assert torch.isfinite(gradient).all() and gradient[0].abs().sum() > 0
-    assert gradient[-1].abs().sum() > 0
-    model.eval()
     blank = tuple(torch.zeros_like(x) for x in inputs)
     out = model(*blank)
     assert torch.isfinite(mixture_loss(out, blank, bank.quality*0, bank.target*0, bank.groups))
@@ -103,8 +89,8 @@ def check_transfer(model, path, width):
         return ref, *net.search(x, motion)
 
     ref, raw, signal = extract(model)
-    boxes, features, crops, detail = candidate_features(ref, raw, model.search, signal)
-    result = model(boxes, features, crops, torch.zeros(*boxes.shape[:2], 5, 5), detail)
+    boxes, features, crops = candidate_features(ref, raw, model.search, signal)
+    result = model(boxes, features, crops, torch.zeros(*boxes.shape[:2], 5, 5))
     assert all(torch.isfinite(x).all() for x in result)
     for hook in hooks:
         hook.remove()

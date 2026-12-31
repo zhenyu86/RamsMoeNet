@@ -53,16 +53,7 @@ def candidate_features(ref, raw, search, signal):
     grid = grid * grid.new_tensor([2/w, 2/h]) - 1
     samples = F.grid_sample(signal[:, :5], grid.flatten(1, 2), padding_mode="border", align_corners=False)
     patches = samples.view(b, 5, boxes.size(1), 5, 5).transpose(1, 2)
-    # Keep single-pixel spacing here. The context grid above can skip several
-    # pixels between samples, even for targets only a few pixels wide.
-    axis = torch.arange(-5, 6, device=boxes.device)
-    y, x = torch.meshgrid(axis, axis, indexing="ij")
-    fine_grid = boxes[:, :, None, None, :2] + torch.stack((x, y), -1)
-    fine_grid = fine_grid * boxes.new_tensor([2/w, 2/h]) - 1
-    detail = F.grid_sample(signal[:, [0, 6]], fine_grid.flatten(1, 2),
-                           padding_mode="border", align_corners=False)
-    detail = detail.view(b, 2, boxes.size(1), 11, 11).transpose(1, 2)
-    return boxes, features, patches, detail
+    return boxes, features, patches
 
 
 def match(boxes, labels):
@@ -78,9 +69,8 @@ def match(boxes, labels):
 
 
 class CandidateBank:
-    def __init__(self, paths, boxes, features, patches, detail, shifts, device, labels=None):
+    def __init__(self, paths, boxes, features, patches, shifts, device, labels=None):
         self.boxes, self.features, self.patches = boxes, features, patches
-        self.detail = detail
         # Use both sources in temporal links. Only compare to earlier consecutive frames.
         p = torch.cat((boxes, features[..., :1]), -1)
         bank = ProposalBank(paths, p, patches, shifts, None, pool=1)
@@ -97,7 +87,7 @@ class CandidateBank:
 
     def batch(self, rows, device):
         return tuple(x[rows].to(device, dtype=torch.float32) for x in
-                     (self.boxes, self.features, self.patches, self.paths, self.detail))
+                     (self.boxes, self.features, self.patches, self.paths))
 
     def batches(self, size, train=False):
         rows = torch.arange(len(self.boxes))
@@ -118,16 +108,15 @@ def build_candidates(model, args, split, device, train_bank=None):
     loader = image_loader(args, device, split, train=split == "train")
     if loader.dataset.img_idx != ds.img_idx:
         raise ValueError("Proposal and motion image order differs")
-    boxes, features, patches, details, labels = [], [], [], [], []
+    boxes, features, patches, labels = [], [], [], []
     cursor = 0
     for step, (x, targets, _, _, _, motion) in enumerate(loader, 1):
         raw, signal = model.search(x.to(device), motion.to(device))
         reference = ref[cursor:cursor + len(x)].to(device)
-        b, f, crops, detail = candidate_features(reference, raw, model.search, signal)
+        b, f, crops = candidate_features(reference, raw, model.search, signal)
         boxes.append(b.cpu())
         features.append(f.cpu())
         patches.append(crops.half().cpu())
-        details.append(detail.half().cpu())
         if split == "train":
             labels.extend(targets)
         cursor += len(x)
@@ -136,4 +125,4 @@ def build_candidates(model, args, split, device, train_bank=None):
     if cursor != len(ds):
         raise ValueError("Incomplete motion extraction")
     return CandidateBank(ds.img_idx, torch.cat(boxes), torch.cat(features), torch.cat(patches),
-                         torch.cat(details), shifts, device, labels if split == "train" else None), ds
+                         shifts, device, labels if split == "train" else None), ds

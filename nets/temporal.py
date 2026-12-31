@@ -161,7 +161,7 @@ class TubeHead(nn.Module):
         return boxes, scatter(logits), scatter(contrast), scatter(quality)
 
 
-class TemporalReference(nn.Module):
+class RAMSv7(nn.Module):
     def __init__(self, base):
         super().__init__()
         self.base = base.eval().requires_grad_(False)

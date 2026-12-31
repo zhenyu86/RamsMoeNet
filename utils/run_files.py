@@ -42,7 +42,7 @@ def save_epoch(root, state, epoch, improved):
         best = root / "weights/best.pth"
         atomic_save(best, lambda path: torch.save(state, path))
         row = (root / "logs/val_ap.csv").read_text().splitlines()[-1].split(",")
-        info.update(best_epoch=epoch, selection="validation AP50, ties by AP75, macro AP50 and AP",
+        info.update(best_epoch=epoch, selection="0.90 global AP50 + 0.10 mean video AP50",
                     best_ap50=float(row[1]), best_ap75=float(row[2]), best_ap=float(row[3]),
                     best_macro_ap50=float(row[4]), best_score=float(row[5]),
                     pre_moe_ap50=state["anchor_ap50"])

@@ -57,42 +57,40 @@ python -m scripts.check_moe
 
 ### 4. 训练和评测
 
-每个数据集独立训练 8 轮，图像批量和轨迹、专家批量均默认为 128。训练结束自动评测，`start` 自带 nohup。重跑请换一个实验名。
+每个数据集独立训练 8 轮，按上一版实验默认使用 IRDST-H 图像批量 256、IRSTD-UAV 图像批量 128，轨迹与专家批量均为 32。传入 `--batch_size 128` 可以统一图像批量。训练结束自动评测，`start` 自带 nohup。重跑请换一个实验名。
 
 默认使用第一张可见 GPU，先训练和评测 IRDST-H，再训练和评测 IRSTD-UAV。指定 GPU 0 的命令如下。
 
 ```bash
 conda activate mpr
-CUDA_VISIBLE_DEVICES=0 bash scripts/moe.sh start both moe-single-01
+CUDA_VISIBLE_DEVICES=0 bash scripts/moe.sh start both moe-repro-01
 ```
 
 旧命令中的 `parallel` 也按 `both` 顺序执行。
 
-单独启动可将 `both` 换成 `irdst-h` 或 `irstd-uav`。两组实验各自写入 `runs/<数据集>/moe-single-01/`，仅保留验证选中的 `weights/best.pth`。原有实验目录会触发同名保护。
+单独启动可将 `both` 换成 `irdst-h` 或 `irstd-uav`。两组实验各自写入 `runs/<数据集>/moe-repro-01/`，仅保留验证选中的 `weights/best.pth`。原有实验目录会触发同名保护。
 
 ### 5. 监控与对比
 
 ```bash
-bash scripts/moe.sh status both moe-single-01
-tail -f runs/{IRDST-H,IRSTD-UAV}/moe-single-01/train.log
+bash scripts/moe.sh status both moe-repro-01
+tail -f runs/{IRDST-H,IRSTD-UAV}/moe-repro-01/train.log
 ```
 
 出现 Finished 后，查看两份对比表。表内采用百分数，最后一列是相对 MPR-Net 论文的 AP50 差值，单位为百分点。
 
 ```bash
-cat runs/IRDST-H/moe-single-01/eval/test/comparison.csv
-cat runs/IRSTD-UAV/moe-single-01/eval/val/comparison.csv
+cat runs/IRDST-H/moe-repro-01/eval/test/comparison.csv
+cat runs/IRSTD-UAV/moe-repro-01/eval/val/comparison.csv
 ```
 
-重新评测当前架构的最佳模型可执行 `bash scripts/moe.sh eval both moe-single-01`。更新前的实验报告保存在 `docs/results/`，用于对比。旧 MoE 检查点使用不同的专家输出维度，复核原实验时可在 Git 提交 `3a66561` 对应的代码上评测。
+重新评测当前架构的最佳模型可执行 `bash scripts/moe.sh eval both moe-repro-01`。上一版实验报告对应 `docs/results/IRDST-H/moe-b256finall2` 和 `docs/results/IRSTD-UAV/moe-b128finall2`。独立定位分支实验 moe-single-01 的报告保留用于对照，其检查点可使用提交 `3ae2de8` 评测。
 
 ## 网络与复现条件
 
-- 两个数据集共用同一架构和候选阈值，分别从本地 V8 权重初始化。先微调双尺度验证器和轨迹图，再缓存候选框、运动响应和历史路径。运动图可能使用后一帧，适用于离线检测。
-- 外观、运动、轨迹专家对候选分数提供残差。原始分数、目标存在概率和两种候选来源的一致性共同控制调整幅度。三个专家的门控权重和为 1。
-- 独立的定位分支在候选中心以一个输入像素为间隔采样 11×11 的局部对比度和配准后的时序残差。训练时随机镜像局部图块，预测偏移后映射回原图方向。中心位移每轴最多 1.5 像素，宽高在对数尺度修正。几何分支初始输出与输入框一致。
-- 定位损失在初始 IoU 接近 0.50 和 0.75 时提高权重，并惩罚修正后 IoU 下降。质量头用修正框的实际 IoU 监督，其预测值参与排序。置信度阈值为 0.001，NMS 阈值为 0.65。
-- 以验证集 AP50 选取 EMA 权重。相同时依次比较 AP75、分视频平均 AP50 和 AP。第 0 轮记录专家训练前的验证结果。IRDST-H 用 val 选权重、test 报告结果。IRSTD-UAV 的官方 val 同时用于选择和报告。历史测试表现参与过设计，本次训练只使用训练集标签更新参数。
+- 两个数据集共用同一架构和候选阈值，分别从本地 V8 权重初始化。训练参数为 8 轮、学习率 0.0003、种子 2023、2 个加载进程。运动图可能使用后一帧，适用于离线检测。
+- 外观、运动、轨迹三个专家各自预测分数、中心和尺寸残差。路由器逐候选加权融合，中心单轴偏移上限为 0.8 像素。
+- 以验证集全局 AP50 的 90% 和分视频平均 AP50 的 10% 选取 EMA 权重。第 0 轮仅作诊断。IRDST-H 用 val 选权重、test 报告结果。IRSTD-UAV 官方 val 同时用于选择和报告。历史测试表现参与过设计。
 - 用 `python scripts/summary.py` 查看模型参数量。训练参数、每轮损失、逐视频验证指标和专家使用情况分别见 `config.json`、`logs/epoch_loss.txt`、`logs/val_videos.csv`、`logs/expert_usage.csv`。
 
 ## 从训练机同步实验结果
@@ -100,7 +98,7 @@ cat runs/IRSTD-UAV/moe-single-01/eval/val/comparison.csv
 在训练机的项目根目录执行以下命令。需要能通过 SSH 写入私有仓库。无需 GPU 或额外的 Python 库。
 
 ```bash
-python scripts/sync_results.py moe-single-01 --push
+python scripts/sync_results.py moe-repro-01 --push
 ```
 
 省略实验名时查找两个数据集下所有 MoE 实验。去掉 `--push` 可以只预览。请在训练结束或进程停止后执行。中断的实验会保留已有的有效指标。缺少正式评测时会提示，不能把训练中的最佳验证值当作测试结果。
