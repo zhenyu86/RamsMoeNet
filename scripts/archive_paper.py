@@ -219,9 +219,9 @@ def main():
     if args.restore:
         restore()
         return
-    if git(ROOT, "remote", "get-url", "origin") != REMOTE:
+    if git(ROOT, "config", "--get", "remote.origin.url") != REMOTE:
         raise ValueError("origin 与私有仓库地址不一致，请检查 git remote -v")
-    if git(ROOT, "branch", "--show-current") != "main" or git(ROOT, "status", "--porcelain"):
+    if git(ROOT, "symbolic-ref", "HEAD") != "refs/heads/main" or git(ROOT, "status", "--porcelain"):
         raise ValueError("请先检查 main 分支和工作区改动")
     runs, files, obsolete = plan()
     print("核验两份初始化权重，上传两份最佳权重、训练统计和预测报告。确认旧实验目录可永久删除后输入 ARCHIVE。")
