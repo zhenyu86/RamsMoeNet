@@ -1,0 +1,5 @@
+metric,moe_percent,mpr_paper_percent,delta_pp
+mAP50,75.75,63.50,+12.25
+Precision,84.51,77.03,+7.48
+Recall,90.71,83.70,+7.01
+F1,87.50,80.22,+7.28

@@ -1,0 +1,5 @@
+model,mAP50,AP75,AP,Precision,Recall,F1,delta_AP50_vs_paper_pp
+MPR-Net paper,63.50,,,77.03,83.70,80.22,0.00
+MPR-Net official,62.48,,,76.65,82.91,79.66,-1.02
+moe-b256finall2,79.05,53.95,47.80,87.21,91.68,89.39,+15.55
+moe epoch 7,75.75,51.77,45.59,84.51,90.71,87.50,+12.25
