@@ -157,9 +157,18 @@ def publish(files, remote=REMOTE):
     manifest = json.dumps(dict(source=SOURCE, sha256=hashes), indent=2, sort_keys=True) + "\n"
     with tempfile.TemporaryDirectory() as tmp:
         dest = Path(tmp).resolve()
+
         def clone(where):
-            git(dest, "clone", "--quiet", "--depth=1", "--branch=main", remote, where)
-            return dest / where
+            # Both checkouts start from the original training checkout. The
+            # verifier must fetch the new checkpoint blobs from the remote.
+            folder = dest / where
+            git(dest, "clone", "--quiet", "--no-local", "--depth=1", "--branch=main",
+                ROOT.as_uri(), where)
+            git(folder, "remote", "set-url", "origin", remote)
+            print("核对远端 main" if where == "publish" else "从远端下载并校验正式权重", flush=True)
+            subprocess.run(["git", "fetch", "--progress", "origin", "main"], cwd=folder, check=True)
+            git(folder, "merge", "--ff-only", "FETCH_HEAD")
+            return folder
 
         work = clone("publish")
         for rel, src in files.items():
@@ -177,7 +186,9 @@ def publish(files, remote=REMOTE):
         if staged:
             git(work, "-c", "user.name=RamsMoeNet Archive", "-c", "user.email=archive@localhost",
                 "commit", "-m", "Archive verified RamsMoeNet paper checkpoints and experiment records")
-            git(work, "push", "origin", "HEAD:refs/heads/main")
+            print("正在上传最佳权重和实验记录", flush=True)
+            subprocess.run(["git", "push", "--progress", "origin", "HEAD:refs/heads/main"],
+                           cwd=work, check=True)
         verify = clone("verify")
         if git(verify, "rev-parse", "HEAD") != git(work, "rev-parse", "HEAD"):
             raise RuntimeError("远端 main 发生变化")
