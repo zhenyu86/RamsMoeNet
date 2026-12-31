@@ -5,6 +5,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 from utils.paths import DATA_ROOT
+from utils.parallel import configure_batches, parallel
 import random
 
 import numpy as np
@@ -28,8 +29,8 @@ def parse():
     p.add_argument("dataset", choices=["IRDST-H", "IRSTD-UAV"])
     p.add_argument("--save_dir", required=True)
     p.add_argument("--match_config")
-    p.add_argument("--batch_size", type=int, default=128)
-    p.add_argument("--rank_batch", type=int, default=128)
+    p.add_argument("--batch_size", type=int, default=128, help="image clips per GPU")
+    p.add_argument("--rank_batch", type=int, default=128, help="graph and expert frames per GPU")
     p.add_argument("--epochs", type=int, default=8)
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--num_workers", type=int, default=2 if torch.cuda.is_available() else 0)
@@ -63,6 +64,8 @@ def initialise(args):
         for key in ("architecture", "expert_init", "parameters"):
             if other["model"][key] != args.model[key]:
                 raise ValueError(f"Paired run differs in {key}")
+        if other.get("gpu_count", 0) != args.gpu_count:
+            raise ValueError("Paired run differs in visible GPU count")
         print("Matched structure, initial experts, router and training settings")
     return model
 
@@ -109,10 +112,11 @@ def multiscale_loss(outputs, shape, labels):
 
 def adapt_detector(model, args, device):
     detector = model.reference.base.detector
+    forward = parallel(detector, device)
 
     def objective(batch):
         x, gt, _, _, _, motion = batch
-        raw = detector(x.to(device), motion.to(device))
+        raw = forward(x, motion)
         return multiscale_loss(raw, x.shape[-2:], gt)
 
     loader = image_loader(args, device, "train", train=True, shuffle=True)
@@ -121,35 +125,37 @@ def adapt_detector(model, args, device):
 
 def adapt_graph(model, args, bank, device):
     ranker = model.reference.base.ranker
+    forward = parallel(ranker, device)
 
     # Chunk only the quadratic graph activations. Compute one global loss and
     # optimizer update per requested batch, including the final partial batch.
-    cap = max(1, 128000 // bank.p.size(1)**2)
+    cap = max(1, 128000 // bank.p.size(1)**2) * max(1, args.gpu_count)
 
     def objective(rows):
         scores = []
         for chunk in rows.split(cap):
-            p, x, past, drift, valid, appearance = bank.batch(chunk, device)
-            logits, _, _ = ranker(p[..., :8], x[:, :, :3], past[..., :8], drift, valid, appearance)
+            p, x, past, drift, valid, appearance = bank.batch(chunk, "cpu")
+            logits, _, _ = forward(p[..., :8], x[:, :, :3], past[..., :8], drift, valid, appearance)
             scores.append(logits)
         return verify_loss(torch.cat(scores), bank.quality[rows].to(device),
                            (bank.p[rows, :, 4] > 0).to(device))
 
-    batches = torch.randperm(len(bank)).split(args.rank_batch)
+    batches = torch.randperm(len(bank)).split(args.global_rank_batch)
     adapt([ranker.out, ranker.competition], batches, objective, args.lr, "Trajectory graph")
 
 
 @torch.no_grad()
 def predict(model, bank, args, device, *, baseline=False, report=None):
     model.eval()
+    forward = parallel(model.mixture, device) if not baseline else None
     boxes, scores, gates = [], [], []
-    for rows in bank.batches(args.rank_batch):
+    for rows in bank.batches(args.global_rank_batch):
         inputs = bank.batch(rows, device)
         if baseline:
             boxes.append(inputs[0].cpu())
             scores.append(inputs[1][..., 0].cpu())
         else:
-            b, logits, gate, _, _ = model(*inputs)
+            b, logits, gate, _, _ = forward(*inputs)
             boxes.append(b.cpu())
             scores.append(logits.sigmoid().masked_fill(inputs[1][..., 0] <= 0, 0.).cpu())
             gates.append(gate.cpu())
@@ -217,7 +223,7 @@ class Selection(VideoValidation):
 
 
 def train(args, device):
-    print(f"Image batch={args.batch_size} graph/expert batch={args.rank_batch}")
+    configure_batches(args, device)
     model = initialise(args).to(device).eval()
     logs = Path(prepare_run(args, args.dataset))
     adapt_detector(model, args, device)
@@ -230,17 +236,19 @@ def train(args, device):
     selection.record(model, args, 0, *predict(model, val, args, device, baseline=True))
     opt = torch.optim.AdamW(model.mixture.parameters(), lr=args.lr, weight_decay=.01)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.epochs, eta_min=.05 * args.lr)
+    forward = parallel(model.mixture, device)
     ema = deepcopy(model.mixture).requires_grad_(False)
     step = 0
     for epoch in range(1, args.epochs + 1):
         model.mixture.train()
         total = 0.
-        batches = training.batches(args.rank_batch, train=True)
+        batches = training.batches(args.global_rank_batch, train=True)
         for rows in batches:
             quality = training.quality[rows].to(device)
             features = perturb(training.batch(rows, device), quality)
             opt.zero_grad(set_to_none=True)
-            loss = mixture_loss(model(*features), features, quality,
+            # Ranking compares clips across GPUs. Reduce once after gathering.
+            loss = mixture_loss(forward(*features), features, quality,
                                 training.target[rows].to(device), training.groups[rows].to(device))
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.mixture.parameters(), 3., error_if_nonfinite=True)
@@ -267,6 +275,7 @@ def train(args, device):
 
 
 def evaluate(args, device):
+    configure_batches(args, device)
     root = Path(args.save_dir)
     weights = root / "weights/best.pth"
     state = torch.load(weights, map_location="cpu", weights_only=True)
