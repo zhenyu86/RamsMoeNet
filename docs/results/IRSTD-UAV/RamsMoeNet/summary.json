@@ -1,0 +1,11 @@
+{
+  "best_epoch": 8,
+  "selection": "0.90 global AP50 + 0.10 mean video AP50 (trained epochs only)",
+  "best_ap50": 0.96101535,
+  "best_ap75": 0.47050232,
+  "best_ap": 0.50536052,
+  "best_macro_ap50": 0.890754,
+  "best_score": 0.95398921,
+  "pre_moe_ap50": 0.9628079583738316,
+  "epochs": 8
+}

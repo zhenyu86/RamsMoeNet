@@ -1,0 +1,38 @@
+{
+  "sha256": {
+    "docs/results/IRDST-H/RamsMoeNet/eval/test/comparison.csv": "76e8c595fbde9c2d32d217a58dde32ef360d2a95679eab9b33690ea947b2efa6",
+    "docs/results/IRDST-H/RamsMoeNet/eval/test/eval_results.json": "bdd50d6c67dd3c03f77670b3d89c93ca4032a8c5ddee8362f87afecdda9f5363",
+    "docs/results/IRDST-H/RamsMoeNet/eval/test/expert_usage.json": "c118863f6e2a12080be964bae0751e93b4f2cebd5ac56192116cb9c21c430901",
+    "docs/results/IRDST-H/RamsMoeNet/eval/test/experts_by_video.csv": "e16997b8e438d45f5b28f66fa97cd81baf86ea9e998ae2b8668544e75c516c6e",
+    "docs/results/IRDST-H/RamsMoeNet/eval/test/metrics.txt": "f8461dd1a9d5a6271fe6be6c7f9e505c325030e05b0cde591fd5cb387c9bf366",
+    "docs/results/IRDST-H/RamsMoeNet/eval/test/pr_curve_iou50.txt": "f90015fc2ded8229426477d5cb9aa4cd2a52e3ef5b407921614f4a0f763bf9d7",
+    "docs/results/IRDST-H/RamsMoeNet/eval/test/vs_mpr.csv": "cefb6887fe599c0315c471c72c3d60b33a41a2e5bd2d04718083c9df833157c4",
+    "docs/results/IRDST-H/RamsMoeNet/logs/epoch_loss.txt": "ed1a665b98da02fef1420dfc5921b44081c3dde3a342269a120a654a36b97f6e",
+    "docs/results/IRDST-H/RamsMoeNet/logs/expert_usage.csv": "6ec2394b9a7cc09c65887706dce0162db94c71e70474abdc0ea3d5d588756f27",
+    "docs/results/IRDST-H/RamsMoeNet/logs/val_ap.csv": "cbe2273ef63268ab656bfd544e8093ea58240a48333666f586f00c032fd7ce83",
+    "docs/results/IRDST-H/RamsMoeNet/logs/val_videos.csv": "9a54726516d3c4944b5bf7d36f6c19045eb661b02d9014e882ad37c1f5644b31",
+    "docs/results/IRDST-H/RamsMoeNet/summary.json": "784d6a1427cd3b03615edef6e7d39c2e1cdf2f675bb9998fb3b166fbceb2ade4",
+    "docs/results/IRDST-H/RamsMoeNet/training.json": "3643f4d1332c52200ff8bb660e700d7b66b9b7f9ff36b964541d143e00679acc",
+    "docs/results/IRDST-H/RamsMoeNet/weights/best.pth": "104b4d41c2a2e521c6fdc50de38b241041ec634c43a8860423dd54d1fe6260b0",
+    "docs/results/IRSTD-UAV/RamsMoeNet/eval/val/comparison.csv": "1905b6900d344fbe0708813492e58ef08e352bfc069dc37543fe4b9a791a6f22",
+    "docs/results/IRSTD-UAV/RamsMoeNet/eval/val/eval_results.json": "41eeae50335a6d292d58df79494bc661c4c4096336cd7c83180d1311cf076762",
+    "docs/results/IRSTD-UAV/RamsMoeNet/eval/val/expert_usage.json": "8ec3938c3d2e60bfe9d02cdcc3b5058dfcb97e03a60539812d6e356e56887a26",
+    "docs/results/IRSTD-UAV/RamsMoeNet/eval/val/experts_by_video.csv": "c79ebf7053fb476a3716a39eb60b4ab62015481a31becc742207e95d263f18f1",
+    "docs/results/IRSTD-UAV/RamsMoeNet/eval/val/metrics.txt": "f98eb8bcca4d37748a796438924db9f8f57678f25136631d26f61a6f191531ff",
+    "docs/results/IRSTD-UAV/RamsMoeNet/eval/val/pr_curve_iou50.txt": "e1c9fd717b3954636ddaa901c776de09d1578bbfc5a85fec0657ebf6b594ed11",
+    "docs/results/IRSTD-UAV/RamsMoeNet/eval/val/vs_mpr.csv": "f24a09c676ab6ddc24c6b86129304d556f5c3fa666b138e8d23176062782c937",
+    "docs/results/IRSTD-UAV/RamsMoeNet/logs/epoch_loss.txt": "60c4a62cebb6434b909f76fdaaaed6c7454cb60a2756f416060a925d0011c93b",
+    "docs/results/IRSTD-UAV/RamsMoeNet/logs/expert_usage.csv": "63172b4ce69bb3fa3bf73de7f4fdbf077b6ad4b73d177c2a4f3f05081d529d39",
+    "docs/results/IRSTD-UAV/RamsMoeNet/logs/val_ap.csv": "2363eadd50f36757237bf0594ec198cdd554e5f618034e43de4e11970817bc8c",
+    "docs/results/IRSTD-UAV/RamsMoeNet/logs/val_videos.csv": "ff36435f2e492324fd330dc316f94bc6b07bfed0250cd838c5124b689fadfffb",
+    "docs/results/IRSTD-UAV/RamsMoeNet/summary.json": "41c4303745741f02890e4c103efea4c67008132158dce38ec8518bb3379177d7",
+    "docs/results/IRSTD-UAV/RamsMoeNet/training.json": "8db68fd6c7a63f45d4a52fa5f2db32fdd89444efe658d1c2f4c2ea136c702b17",
+    "docs/results/IRSTD-UAV/RamsMoeNet/weights/best.pth": "0ce8e0a4763c7426896f1d4fb21471f0dbf6fa32f7143e4f73d69711124616dd",
+    "model_data/IRDST-H.pth": "c7978844a61748566dfac291f7990053a2d1bf0a6a0af602204cf9395a7fa024",
+    "model_data/IRSTD-UAV.pth": "86ca559bbf21f9ceeb54ca86b3df330968c82acaf8ab1e1228e03c028a14b2dd"
+  },
+  "source": {
+    "IRDST-H": "moe-b256finall2",
+    "IRSTD-UAV": "moe-b128finall2"
+  }
+}
