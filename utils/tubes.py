@@ -3,7 +3,6 @@ from pathlib import Path
 
 import torch
 
-from .parallel import parallel, gpu_count
 from nets.temporal import crowding, motion_paths
 
 
@@ -25,19 +24,6 @@ def trailing_mean(paths, values, window=32):
     return result
 
 
-class TrackFeatures(torch.nn.Module):
-    def __init__(self, base):
-        super().__init__()
-        self.base = base
-
-    def forward(self, p, x, past, drift, available, appearance):
-        score = self.base.prior_scores(p, x, past, drift, available, appearance)
-        score = score.masked_fill(p[..., 4] <= 0, 0.)
-        tracks = motion_paths(p, past, drift, available, appearance)
-        rival, clutter = crowding(p, score)
-        return tracks, score, rival, clutter
-
-
 class TubeBank:
     @torch.no_grad()
     def __init__(self, base, bank, paths, batch_size, device):
@@ -47,11 +33,13 @@ class TubeBank:
         tracks, priors, rivals, masses = [], [], [], []
         base.eval()
         # Keep the quadratic relation tensors bounded for unusually busy scenes.
-        forward = parallel(TrackFeatures(base), device)
-        cap = max(1, 128000 // self.p.size(1)**2) * max(1, gpu_count(device))
+        cap = max(1, 128000 // self.p.size(1)**2)
         for rows in torch.arange(len(bank)).split(min(batch_size, cap)):
-            track, score, rival, clutter = forward(*bank.batch(rows, "cpu"))
-            tracks.append(track.cpu())
+            p, x, past, drift, available, appearance = bank.batch(rows, device)
+            score = base.prior_scores(p, x, past, drift, available, appearance)
+            score = score.masked_fill(p[..., 4] <= 0, 0.)
+            tracks.append(motion_paths(p, past, drift, available, appearance).cpu())
+            rival, clutter = crowding(p, score)
             priors.append(score.cpu())
             rivals.append(rival.cpu())
             masses.append(clutter.cpu())

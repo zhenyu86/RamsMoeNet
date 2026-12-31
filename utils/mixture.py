@@ -10,7 +10,6 @@ from torch.utils.data import DataLoader
 from nets.losses import pair_iou
 from nets.temporal import motion_paths
 from .data import dataset_for
-from .parallel import parallel, gpu_count
 from .proposals import ProposalBank, build_bank
 from .recovery import recover, recovery_inputs, reference_features
 
@@ -20,7 +19,7 @@ def image_loader(args, device, split, *, train=False, shuffle=False):
     inputs = copy(ds)
     if not train:
         inputs.anno_idx = [np.empty((0, 5), np.float32)] * len(ds)
-    return DataLoader(inputs, batch_size=args.global_batch_size, shuffle=shuffle, collate_fn=collate,
+    return DataLoader(inputs, batch_size=args.batch_size, shuffle=shuffle, collate_fn=collate,
                       num_workers=args.num_workers, pin_memory=device.type == "cuda",
                       prefetch_factor=1 if args.num_workers else None)
 
@@ -78,22 +77,6 @@ def match(boxes, labels):
     return quality, target
 
 
-class MotionCandidates(torch.nn.Module):
-    """Keep the full-resolution motion maps local to each device."""
-    def __init__(self, search):
-        super().__init__()
-        self.search = search
-
-    def forward(self, images, motion, reference):
-        raw, signal = self.search(images, motion)
-        return candidate_features(reference, raw, self.search, signal)
-
-
-class MotionPaths(torch.nn.Module):
-    def forward(self, current, past, drift, available, appearance):
-        return motion_paths(current, past, drift, available, appearance)
-
-
 class CandidateBank:
     def __init__(self, paths, boxes, features, patches, detail, shifts, device, labels=None):
         self.boxes, self.features, self.patches = boxes, features, patches
@@ -102,11 +85,10 @@ class CandidateBank:
         p = torch.cat((boxes, features[..., :1]), -1)
         bank = ProposalBank(paths, p, patches, shifts, None, pool=1)
         chunks = []
-        forward = parallel(MotionPaths(), device)
-        cap = max(1, 100000 // p.size(1)**2) * max(1, gpu_count(device))
+        cap = max(1, 100000 // p.size(1)**2)
         for rows in torch.arange(len(paths)).split(cap):
-            current, _, past, drift, available, appearance = bank.batch(rows, "cpu")
-            chunks.append(forward(current, past, drift, available, appearance).cpu())
+            current, _, past, drift, available, appearance = bank.batch(rows, device)
+            chunks.append(motion_paths(current, past, drift, available, appearance).cpu())
         self.paths = torch.cat(chunks)
         ids = {}
         self.groups = torch.tensor([ids.setdefault(Path(path).parent, len(ids)) for path in paths])
@@ -129,7 +111,7 @@ class CandidateBank:
 def build_candidates(model, args, split, device, train_bank=None):
     model.eval()
     source, ds = train_bank if train_bank is not None else build_bank(model.reference, args, split, device)
-    ref = reference_features(model.reference, source, ds.img_idx, args.global_rank_batch, device)
+    ref = reference_features(model.reference, source, ds.img_idx, args.rank_batch, device)
     # Retain the original drift via adjacent-frame entries in the bank.
     shifts = source.drift[:, 0].clone()
     del source
@@ -137,10 +119,11 @@ def build_candidates(model, args, split, device, train_bank=None):
     if loader.dataset.img_idx != ds.img_idx:
         raise ValueError("Proposal and motion image order differs")
     boxes, features, patches, details, labels = [], [], [], [], []
-    forward = parallel(MotionCandidates(model.search), device)
     cursor = 0
     for step, (x, targets, _, _, _, motion) in enumerate(loader, 1):
-        b, f, crops, detail = forward(x, motion, ref[cursor:cursor + len(x)])
+        raw, signal = model.search(x.to(device), motion.to(device))
+        reference = ref[cursor:cursor + len(x)].to(device)
+        b, f, crops, detail = candidate_features(reference, raw, model.search, signal)
         boxes.append(b.cpu())
         features.append(f.cpu())
         patches.append(crops.half().cpu())

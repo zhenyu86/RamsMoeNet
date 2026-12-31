@@ -10,8 +10,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 REMOTE = "git@github.com:zhenyu86/RamsMoeNet.git"
 SPLITS = {"IRDST-H": ("test", "val"), "IRSTD-UAV": ("val",)}
-SETTINGS = ("epochs", "lr", "batch_size", "rank_batch", "num_workers", "seed",
-            "gpu_count", "global_batch_size", "global_rank_batch")
+SETTINGS = ("epochs", "lr", "batch_size", "rank_batch", "num_workers", "seed")
 SUMMARY = ("best_epoch", "best_ap50", "best_ap75", "best_ap", "best_macro_ap50",
            "best_score", "pre_moe_ap50", "epochs")
 METRICS = ("mAP50", "Precision", "Recall", "F1", "AP", "AP75")

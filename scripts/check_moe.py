@@ -1,11 +1,10 @@
-"""Synthetic regression tests for the paired model. Never opens benchmark imagery."""
+"""Synthetic CPU regression tests for the paired model. Never opens benchmark imagery."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import torch
 
-from nets.mixture import CandidateMoE, MixtureRAMS
-from utils.parallel import parallel
+from nets.mixture import MixtureRAMS
 from nets.mixture_loss import mixture_loss, perturb
 from utils.mixture import CandidateBank, candidate_features
 from utils.proposals import ProposalBank
@@ -112,38 +111,6 @@ def check_transfer(model, path, width):
     return trace
 
 
-def check_cuda_replicas():
-    """Check actual device placement and global loss gradients on synthetic candidates."""
-    count = torch.cuda.device_count() if torch.cuda.is_available() else 0
-    if count < 2:
-        print("Multi-GPU check skipped (requires two visible CUDA devices)")
-        return
-    batch = 128 * count
-    slots = 4
-    net = CandidateMoE().cuda().eval()
-    inputs = (torch.rand(batch, slots, 4) + 1, torch.rand(batch, slots, 14),
-              torch.rand(batch, slots, 5, 5, 5), torch.rand(batch, slots, 5, 5),
-              torch.rand(batch, slots, 2, 11, 11))
-    shards = {}
-
-    def record(module, args):
-        shards[args[0].device.index] = len(args[0])
-
-    handle = net.register_forward_pre_hook(record)
-    try:
-        output = parallel(net, "cuda")(*inputs)
-    finally:
-        handle.remove()
-    assert shards == {i: 128 for i in range(count)}, shards
-    features = tuple(x.cuda() for x in inputs)
-    quality = torch.rand(batch, slots, device="cuda")
-    groups = torch.arange(batch, device="cuda") // 128
-    loss = mixture_loss(output, features, quality, features[0] + .1, groups)
-    loss.backward()
-    assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in net.parameters())
-    print("CUDA batch sizes by device", shards)
-
-
 if __name__ == "__main__":
     torch.set_num_threads(2)
     previous = None
@@ -160,5 +127,4 @@ if __name__ == "__main__":
         verifier_checks(model)
         head_checks(model)
         print(tag, identity["parameters"], len(trace), "layer calls passed")
-    check_cuda_replicas()
     print("Mixture checks passed")

@@ -2,7 +2,6 @@
 import torch
 from torch.nn import functional as F
 from nets.motion import peaks
-from .parallel import parallel
 from .tubes import TubeBank
 
 
@@ -11,12 +10,11 @@ def reference_features(reference, bank, paths, batch, device):
     """Cache geometry and evidence in frame order, discarding the large image tubes."""
     tubes = TubeBank(reference.base, bank, paths, batch, device)
     reference.eval()
-    forward = parallel(reference.tubes, device)
     rows = []
     for ix in torch.arange(len(tubes)).split(batch):
         features = tubes.batch(ix, device)
         p, _, tracks, prior, scene = features
-        box, logits, _, _ = forward(*features)
+        box, logits, _, _ = reference(*features)
         support = tracks[..., 0].sum(-1) / tracks[..., 4].sum(-1).clamp_min(1)
         rows.append(torch.cat([box, p[..., 4:5], logits[..., None], prior[..., None],
                                scene, support[..., None], p[..., 8:9]], -1).cpu())

@@ -57,40 +57,34 @@ python -m scripts.check_moe
 
 ### 4. 训练和评测
 
-在项目根目录执行下列命令。启动器自带 nohup，先训练和评测 IRDST-H，再独立训练和评测 IRSTD-UAV。每次训练默认 8 轮。
+每个数据集独立训练 8 轮，图像批量和轨迹、专家批量均默认为 128。训练结束自动评测，`start` 自带 nohup。重跑请换一个实验名。
+
+默认使用第一张可见 GPU，先训练和评测 IRDST-H，再训练和评测 IRSTD-UAV。指定 GPU 0 的命令如下。
 
 ```bash
 conda activate mpr
-bash scripts/moe.sh start both moe-dp-01
+CUDA_VISIBLE_DEVICES=0 bash scripts/moe.sh start both moe-single-01
 ```
 
-每个训练进程自动识别全部可见 GPU，使用 PyTorch DataParallel。图像批量 `--batch_size` 和轨迹、专家批量 `--rank_batch` 都按每张卡计，默认各 128。完整批次的总量为每卡批量乘以可见卡数。两张卡每次更新合计 256，四张卡合计 512。末批按剩余样本数处理。轨迹图按显存预算分块计算，同一批次的梯度合并后更新一次。专家损失使用全批次的跨视频比较，训练器统一更新 EMA 和保存最佳权重。
+旧命令中的 `parallel` 也按 `both` 顺序执行。
 
-只使用指定两张卡时，以下命令可直接指定卡号和每卡批量。
-
-```bash
-CUDA_VISIBLE_DEVICES=0,1 bash scripts/moe.sh start both moe-dp-01 --batch_size 128 --rank_batch 128
-```
-
-`CUDA_VISIBLE_DEVICES=0` 会限制为单卡。旧命令 `start parallel` 用于同时启动两个独立单卡任务。单独训练一个数据集时，把 `both` 换成 `irdst-h` 或 `irstd-uav`，同样会使用全部可见卡。实验目录同名时请换一个实验名。
-
-启动后查看 `train.log` 中的 `Visible GPUs`、`replicas` 和批量。两张卡应显示 `image batch=128 x 2 = 256`。每个实验的 `config.json` 和同步报告均记录可见卡数量、每卡批量和总批量。每个数据集只保存一份 `weights/best.pth`，支持换用不同数量的 GPU 评测。
+单独启动可将 `both` 换成 `irdst-h` 或 `irstd-uav`。两组实验各自写入 `runs/<数据集>/moe-single-01/`，仅保留验证选中的 `weights/best.pth`。原有实验目录会触发同名保护。
 
 ### 5. 监控与对比
 
 ```bash
-bash scripts/moe.sh status both moe-dp-01
-tail -f runs/{IRDST-H,IRSTD-UAV}/moe-dp-01/train.log
+bash scripts/moe.sh status both moe-single-01
+tail -f runs/{IRDST-H,IRSTD-UAV}/moe-single-01/train.log
 ```
 
 出现 Finished 后，查看两份对比表。表内采用百分数，最后一列是相对 MPR-Net 论文的 AP50 差值，单位为百分点。
 
 ```bash
-cat runs/IRDST-H/moe-dp-01/eval/test/comparison.csv
-cat runs/IRSTD-UAV/moe-dp-01/eval/val/comparison.csv
+cat runs/IRDST-H/moe-single-01/eval/test/comparison.csv
+cat runs/IRSTD-UAV/moe-single-01/eval/val/comparison.csv
 ```
 
-重新评测当前架构的最佳模型可执行 `bash scripts/moe.sh eval both moe-dp-01`。更新前的实验报告保存在 `docs/results/`，用于对比。旧 MoE 检查点使用不同的专家输出维度，复核原实验时可在 Git 提交 `3a66561` 对应的代码上评测。
+重新评测当前架构的最佳模型可执行 `bash scripts/moe.sh eval both moe-single-01`。更新前的实验报告保存在 `docs/results/`，用于对比。旧 MoE 检查点使用不同的专家输出维度，复核原实验时可在 Git 提交 `3a66561` 对应的代码上评测。
 
 ## 网络与复现条件
 
@@ -106,7 +100,7 @@ cat runs/IRSTD-UAV/moe-dp-01/eval/val/comparison.csv
 在训练机的项目根目录执行以下命令。需要能通过 SSH 写入私有仓库。无需 GPU 或额外的 Python 库。
 
 ```bash
-python scripts/sync_results.py moe-dp-01 --push
+python scripts/sync_results.py moe-single-01 --push
 ```
 
 省略实验名时查找两个数据集下所有 MoE 实验。去掉 `--push` 可以只预览。请在训练结束或进程停止后执行。中断的实验会保留已有的有效指标。缺少正式评测时会提示，不能把训练中的最佳验证值当作测试结果。

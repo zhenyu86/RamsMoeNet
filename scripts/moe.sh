@@ -6,19 +6,20 @@ export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 py=${RAMS_PYTHON:-python}
 command -v "$py" >/dev/null || { echo "Activate your Python environment or set RAMS_PYTHON." >&2; exit 1; }
 usage() {
-    echo "usage: bash scripts/moe.sh {start|train|status|val|eval} [parallel|both|irdst-h|irstd-uav] [experiment] [options]" >&2
+    echo "usage: bash scripts/moe.sh {start|train|status|val|eval} [both|irdst-h|irstd-uav] [experiment] [options]" >&2
     exit 2
 }
 action=${1:-}
 dataset=${2:-both}
 case "$dataset" in
-    parallel|both) tags=(IRDST-H IRSTD-UAV) ;;
+    parallel) dataset=both; tags=(IRDST-H IRSTD-UAV) ;;
+    both) tags=(IRDST-H IRSTD-UAV) ;;
     irdst-h) tags=(IRDST-H) ;;
     irstd-uav) tags=(IRSTD-UAV) ;;
     *) usage ;;
 esac
 if (( $# >= 2 )); then shift 2; elif (( $# )); then shift; fi
-name=moe-align-01
+name=moe-single-01
 if (( $# )) && [[ $1 != -* ]]; then name=$1; shift; fi
 [[ $name =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] || usage
 for arg in "$@"; do
@@ -54,35 +55,6 @@ case "$action" in
             echo "Queued $tag" > "$run/train.log"
             echo "tail -f $run/train.log"
         done
-        if [[ $dataset == parallel ]]; then
-            # Run independent jobs. Respect the caller's visible device order.
-            devices=${CUDA_VISIBLE_DEVICES-0}
-            first=${devices%%,*}
-            remaining=${devices#*,}
-            second=${remaining%%,*}
-            pids=()
-            for tag in "${tags[@]}"; do
-                gpu=$first
-                if [[ $tag == IRSTD-UAV ]]; then gpu=$second; fi
-                run=runs/$tag/$name
-                cmd=(bash scripts/moe.sh pipeline "${tag,,}" "$name" "$@")
-                if [[ $action == start ]]; then
-                    CUDA_VISIBLE_DEVICES="$gpu" nohup "${cmd[@]}" </dev/null >>"$run/train.log" 2>&1 &
-                else
-                    CUDA_VISIBLE_DEVICES="$gpu" "${cmd[@]}" >>"$run/train.log" 2>&1 &
-                fi
-                pid=$!
-                pids+=("$pid")
-                echo "$pid" > "$run/train.pid"
-                echo "$tag PID $pid GPU $gpu"
-            done
-            if [[ $action == train ]]; then
-                status=0
-                for pid in "${pids[@]}"; do wait "$pid" || status=1; done
-                exit "$status"
-            fi
-            exit 0
-        fi
         cmd=(bash scripts/moe.sh pipeline "$dataset" "$name" "$@")
         if [[ $action == start ]]; then
             nohup "${cmd[@]}" </dev/null >>"runs/${tags[0]}/$name/train.log" 2>&1 &

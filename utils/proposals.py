@@ -7,7 +7,6 @@ from torch.utils.data import DataLoader
 from torchvision.ops import box_iou
 from nets.reference import LAGS, corners
 from .data import dataset_for
-from .parallel import parallel
 
 
 def history_indices(paths, shifts):
@@ -68,38 +67,12 @@ class ProposalBank:
                 history.to(device), self.drift[rows].to(device), valid.to(device), appearance.to(device))
 
 
-class ExtractProposals(torch.nn.Module):
-    def __init__(self, reference):
-        super().__init__()
-        self.reference = reference
-
-    def forward(self, images, motion):
-        return self.reference.extract(images, motion)
-
-
-def pad_slots(x, width):
-    if x.size(1) == width:
-        return x
-    extra = x.new_zeros((len(x), width - x.size(1), *x.shape[2:]))
-    return torch.cat((x, extra), dim=1)
-
-
-class ProposalParallel(torch.nn.DataParallel):
-    def gather(self, outputs, output_device):
-        # NMS can produce more than 32 native slots on only one replica.
-        width = max(boxes.size(1) for boxes, _, _ in outputs)
-        aligned = [(pad_slots(boxes, width), pad_slots(crops, width), shift)
-                   for boxes, crops, shift in outputs]
-        return super().gather(aligned, output_device)
-
-
 @torch.no_grad()
 def extract_bank(model, dataset, collate, split, batch_size, workers, device):
     loader = DataLoader(dataset, batch_size=batch_size, collate_fn=collate, shuffle=False,
                         num_workers=workers, pin_memory=device.type == "cuda",
                         prefetch_factor=1 if workers else None)
     model.eval()
-    extract = parallel(ExtractProposals(model), device, ProposalParallel)
     proposals, patches, shifts, quality = [], [], [], []
     for step, (x, targets, _, _, _, motion) in enumerate(loader, 1):
         if split == "train" and getattr(dataset, "train_paths", None) is not None:
@@ -109,7 +82,7 @@ def extract_bank(model, dataset, collate, split, batch_size, workers, device):
                 p = Path(path)
                 if str(p.with_name(f"{int(p.stem)+1:08d}{p.suffix}")) not in dataset.train_paths:
                     motion[row, :, -1].fill_(128/255)
-        boxes, crops, shift = extract(x, motion)
+        boxes, crops, shift = model.extract(x.to(device), motion.to(device))
         boxes = boxes.cpu()
         proposals.append(boxes)
         patches.append(crops.half().cpu())
@@ -126,7 +99,10 @@ def extract_bank(model, dataset, collate, split, batch_size, workers, device):
     width = max(x.size(1) for x in proposals)
 
     def join(chunks):
-        return torch.cat([pad_slots(x, width) for x in chunks])
+        def pad(x):
+            extra = x.new_zeros((len(x), width - x.size(1), *x.shape[2:]))
+            return torch.cat([x, extra], 1) if extra.numel() else x
+        return torch.cat([pad(x) for x in chunks])
 
     bank = ProposalBank(dataset.img_idx, join(proposals), join(patches), torch.cat(shifts),
                         join([q[None] for q in quality]) if quality else None)
@@ -139,7 +115,7 @@ def build_bank(model, args, split, device):
         # Keep targets separate from the extraction inputs for validation/test.
         annotations = dataset.anno_idx
         dataset.anno_idx = [np.empty((0, 5), np.float32)] * len(annotations)
-    bank = extract_bank(model, dataset, collate, split, args.global_batch_size, args.num_workers, device)
+    bank = extract_bank(model, dataset, collate, split, args.batch_size, args.num_workers, device)
     if split != "train":
         dataset.anno_idx = annotations
     return bank, dataset
