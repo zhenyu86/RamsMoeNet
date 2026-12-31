@@ -20,7 +20,7 @@ def verify_loss(logits, quality, valid):
 
 def perturb(inputs, quality):
     """Train on occasional overconfident clutter and underconfident true detections."""
-    boxes, features, patches, paths = inputs
+    boxes, features, patches, paths, detail = inputs
     anchor = features[..., 0]
     valid = anchor > 0
     negative = valid & (quality < .1)
@@ -38,12 +38,12 @@ def perturb(inputs, quality):
         features[..., channel] = torch.where(promote & change, torch.maximum(value, high),
                                              torch.where(weaken & change, torch.minimum(value, low), value))
     gain = .85 + .3 * torch.rand_like(patches[:, :1, :1, :1, :1])
-    return boxes, features, patches * gain, paths
+    return boxes, features, patches * gain, paths, detail * gain
 
 
 def mixture_loss(prediction, inputs, quality, target, groups):
-    boxes, logits, weights, experts = prediction
-    _, features, _, _ = inputs
+    boxes, logits, weights, residuals, predicted_quality = prediction
+    features = inputs[1]
     anchor = features[..., 0]
     valid = anchor > 0
     neg = valid & (quality < .15)
@@ -59,13 +59,20 @@ def mixture_loss(prediction, inputs, quality, target, groups):
     order = mean_masked(F.softplus(.6 + winner[:, None] - logits) +
                         .6 * F.softplus(.6 + rival[:, None] - logits), pos)
     iou = bbox_iou_xywh(boxes.flatten(0, 1), target.flatten(0, 1)).view_as(quality)
-    confidence = ((iou.detach() - .32) / .28).clamp(0, 1)
+    # Keep a steep decision boundary at IoU .5 while ranking tight matches
+    # above borderline positives competing for the same target.
+    overlap = iou.detach()
+    confidence = ((overlap - .32) / .26).clamp(0, 1) * (.75 + .25 * overlap)
+    calibration = F.binary_cross_entropy_with_logits(predicted_quality, overlap, reduction="none")
     bce = F.binary_cross_entropy_with_logits(logits, confidence, reduction="none")
     error = F.smooth_l1_loss(boxes, target, beta=.5, reduction="none").mean(-1)
-    local = mean_masked(1 - iou + .2 * error + 2 * (quality - iou).relu(), valid & (quality >= .3))
+    # Weight corrections near both evaluation thresholds, penalizing regressions.
+    focus = 1 + torch.exp(-((quality - .5) / .12).square()) + torch.exp(-((quality - .75) / .1).square())
+    local = mean_masked(focus * (1 - iou + .2 * error + (quality - iou).relu()),
+                        valid & (quality >= .25))
     # Auxiliary losses keep every expert useful. Only the aggregate load is regularised.
     base = torch.logit(anchor.clamp(1e-8, 1 - 1e-6))
-    expert_logits = base[..., None] + 2.5 * experts[..., 0].tanh()
+    expert_logits = base[..., None] + residuals
     individual = F.binary_cross_entropy_with_logits(
         expert_logits, confidence[..., None].expand_as(expert_logits), reduction="none")
     # Route towards the more accurate specialist without differentiating through
@@ -77,4 +84,4 @@ def mixture_loss(prediction, inputs, quality, target, groups):
     # Constrain large residuals on an already well-localised starting box.
     drift = mean_masked((logits - base).square(), use)
     return (mean_masked(bce + .25 * individual.mean(-1) + .1 * routing, use) + .4 * order +
-            2 * local + .05 * balance + .035 * drift)
+            2 * local + .25 * mean_masked(calibration, use) + .05 * balance + .035 * drift)

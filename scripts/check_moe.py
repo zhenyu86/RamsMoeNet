@@ -5,13 +5,12 @@ from tempfile import TemporaryDirectory
 import torch
 
 from nets.mixture import MixtureRAMS
-from nets.mixture_loss import mixture_loss
-from nets.rams_v8 import load_v8
+from nets.mixture_loss import mixture_loss, perturb
 from utils.mixture import CandidateBank, candidate_features
 from utils.proposals import ProposalBank
-from utils.recovery import reference_features, combine
+from utils.recovery import reference_features
 from utils.data import suppress
-from run_moe import multiscale_loss
+from run_moe import multiscale_loss, initial_weights
 
 
 def verifier_checks(model):
@@ -37,17 +36,20 @@ def head_checks(model):
     ref = torch.zeros(4, 2, 11)
     signal = torch.randn(4, 8, 64, 96)
     signal[1] = signal[0]
-    boxes, features, crops = candidate_features(ref, raw, model.search, signal)
+    boxes, features, crops, detail = candidate_features(ref, raw, model.search, signal)
     # No native boxes. The independent peaks must survive and form a trajectory.
     assert features[:, :2, 0].count_nonzero() == 0 and (features[:, 2, 0] > 0).all()
     empty = torch.empty(0, 4)
     truth = [boxes[0, 2:3], empty, torch.cat((boxes[2, 2:3], boxes[2, 2:3]+10)), empty]
-    bank = CandidateBank(paths, boxes, features, crops, torch.zeros(4, 2), "cpu", truth)
+    bank = CandidateBank(paths, boxes, features, crops, detail, torch.zeros(4, 2), "cpu", truth)
     assert bank.paths[1, 2, 0, 0] > 0
     assert bank.paths[[0, 2, 3]].count_nonzero() == 0
     inputs = bank.batch(torch.arange(4), "cpu")
     result = model(*inputs)
-    _, logits, gate, _ = result
+    refined, logits, gate, _, confidence = result
+    torch.testing.assert_close(refined, boxes)
+    assert detail.shape == (*boxes.shape[:2], 2, 11, 11)
+    assert confidence.shape == logits.shape
     torch.testing.assert_close(gate.sum(-1), torch.ones_like(logits))
     assert (logits[:, :2] == -30).all() and gate.std(1).mean() > 0
     loss = mixture_loss(result, inputs, bank.quality, bank.target, bank.groups)
@@ -57,6 +59,17 @@ def head_checks(model):
         assert param.grad is not None and torch.isfinite(param.grad).all(), name
     for layer in (model.mixture.appearance, model.mixture.motion, model.mixture.track, model.mixture.router):
         assert layer[-1].weight.grad.abs().sum() > 0
+    model.mixture.train()
+    model.zero_grad(set_to_none=True)
+    shifted = bank.target.clone()
+    shifted[..., 0] += .4
+    augmented = perturb(inputs, bank.quality)
+    loss = mixture_loss(model(*augmented), augmented, bank.quality, shifted, bank.groups)
+    loss.backward()
+    gradient = model.mixture.alignment.predict[-1].weight.grad
+    assert torch.isfinite(gradient).all() and gradient[0].abs().sum() > 0
+    assert gradient[-1].abs().sum() > 0
+    model.eval()
     blank = tuple(torch.zeros_like(x) for x in inputs)
     out = model(*blank)
     assert torch.isfinite(mixture_loss(out, blank, bank.quality*0, bank.target*0, bank.groups))
@@ -71,7 +84,10 @@ def head_checks(model):
 
 @torch.no_grad()
 def check_transfer(model, path, width):
-    old = load_v8(path).eval()
+    source = torch.load(path, map_location="cpu", weights_only=True)
+    for name, tensor in model.state_dict().items():
+        if name in source:
+            torch.testing.assert_close(tensor, source[name], rtol=0, atol=0)
     x = torch.randn(2, 3, 4, 96, width)
     motion = torch.rand_like(x)
     paths = ["a/0.bmp", "a/1.bmp"]
@@ -83,18 +99,13 @@ def check_transfer(model, path, width):
         p, crops, drift = net.reference.extract(x, motion)
         p[:, 0, :5] = torch.tensor([25., 30., 8., 8., .6])
         bank = ProposalBank(paths, p, crops, drift, None)
-        bank.matched = None
         ref = reference_features(net.reference, bank, paths, 2, "cpu")
         return ref, *net.search(x, motion)
 
     ref, raw, signal = extract(model)
-    old_ref, old_raw, old_signal = extract(old)
-    torch.testing.assert_close((ref, raw, signal), (old_ref, old_raw, old_signal), atol=2e-5, rtol=1e-5)
-    boxes, features, crops = candidate_features(ref, raw, model.search, signal)
-    actual = suppress(boxes, features[..., 0])
-    expected = combine(old_ref, old_raw, old.search, old_signal, [1.])[0]
-    torch.testing.assert_close(actual, expected, atol=2e-5, rtol=1e-5)
-    model(boxes, features, crops, torch.zeros(*boxes.shape[:2], 5, 5))
+    boxes, features, crops, detail = candidate_features(ref, raw, model.search, signal)
+    result = model(boxes, features, crops, torch.zeros(*boxes.shape[:2], 5, 5), detail)
+    assert all(torch.isfinite(x).all() for x in result)
     for hook in hooks:
         hook.remove()
     return trace
@@ -106,7 +117,7 @@ if __name__ == "__main__":
     for tag, width in (("IRDST-H", 96), ("IRSTD-UAV", 128)):
         torch.manual_seed(2023)
         model = MixtureRAMS().eval()
-        path = Path("runs", tag, "v8-01/weights/best.pth")
+        path = initial_weights(tag)
         model.warm_start(path)
         identity = model.identity()
         trace = check_transfer(model, path, width)

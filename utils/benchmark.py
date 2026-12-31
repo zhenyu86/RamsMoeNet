@@ -28,7 +28,7 @@ def report_targets(out, tag, version):
     (out / "vs_mpr.csv").write_text(text + "\n")
 
 
-def comparison(out, dataset, epoch, version_name="v7"):
+def comparison(out, dataset, epoch, version_name="moe"):
     """Read past results only after evaluation. Empty cells denote unavailable metrics."""
     cols = ("mAP50", "AP75", "AP", "Precision", "Recall", "F1")
     with (out / "vs_mpr.csv").open() as f:
@@ -36,11 +36,9 @@ def comparison(out, dataset, epoch, version_name="v7"):
     rows = [["model", *cols, "delta_AP50_vs_paper_pp"],
             ["MPR-Net paper", *(paper.get(k, "") for k in cols), "0.00"]]
     sources = [("MPR-Net official", Path("../MPR-Net/results", f"official_{dataset}_seed1"))]
-    for version in ("v7", "v8", "unified"):
-        if version == version_name:
-            break
-        label = version + "-01"
-        sources.append((label, Path("runs", dataset, label, "eval", out.name)))
+    previous = {"IRDST-H": "moe-b256finall2", "IRSTD-UAV": "moe-b128finall2"}[dataset]
+    reports = Path(__file__).resolve().parents[1] / "docs/results"
+    sources.append((previous, reports / dataset / previous / "eval" / out.name))
     sources.append((f"{version_name} epoch {epoch}", out))
     for label, folder in sources:
         path = folder / "metrics.txt"

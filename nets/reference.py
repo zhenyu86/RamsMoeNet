@@ -1,4 +1,4 @@
-"""Shared detector and trajectory layers, plus historical checkpoint compatibility."""
+"""Detector and trajectory layers for candidate generation."""
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -349,26 +349,3 @@ class QualityHead(TrajectoryHead):
         update = residual + competition + local_score
         logits = base + 4 * torch.tanh(update / 4)
         return logits.masked_fill(p[..., 4] <= 0, -30), corrected, quality
-
-
-class FrozenReference(nn.Module):
-    def __init__(self, detector, limit=32):
-        super().__init__()
-        self.detector = detector.eval().requires_grad_(False)
-        self.ranker = QualityHead()
-        self.register_buffer("limit", torch.tensor(limit))
-        # 0 = original, 1 = score only, 2 = score and refine.
-        self.register_buffer("policy", torch.tensor(0))
-
-    def train(self, mode=True):
-        super().train(mode)
-        self.detector.eval()
-        return self
-
-    def forward(self, *features):
-        return self.ranker(*features)
-
-    def prior_scores(self, p, x, past, drift, available, appearance):
-        if not int(self.policy):
-            return p[..., 4]
-        return self(p[..., :8], x[:, :, :3], past[..., :8], drift, available, appearance)[0].sigmoid()

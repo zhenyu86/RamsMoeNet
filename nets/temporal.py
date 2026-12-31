@@ -1,4 +1,4 @@
-"""RAMS v7. A sparse four-frame tube detector with long-range motion hypotheses."""
+"""A sparse four-frame tube detector with long-range motion hypotheses."""
 from copy import deepcopy
 
 import torch
@@ -6,8 +6,8 @@ from torch import nn
 from torch.nn import functional as F
 from torchvision.ops import box_iou, nms
 
-from .archive_reference import (FrozenProposals, FrozenReference, LAGS, SIDE, candidates,
-                                corners, sample_patches, translation, native_proposals)
+from .reference import (LAGS, SIDE, candidates, corners, native_proposals,
+                        sample_patches, translation)
 from .motion import align_history
 
 
@@ -161,7 +161,7 @@ class TubeHead(nn.Module):
         return boxes, scatter(logits), scatter(contrast), scatter(quality)
 
 
-class RAMSv7(nn.Module):
+class TemporalReference(nn.Module):
     def __init__(self, base):
         super().__init__()
         self.base = base.eval().requires_grad_(False)
@@ -184,21 +184,3 @@ class RAMSv7(nn.Module):
 
     def forward(self, *features):
         return self.tubes(*features)
-
-
-def load_v7(path, *, init=False):
-    state = torch.load(path, map_location="cpu", weights_only=True)
-    return v7_from_state(state, init=init)
-
-
-def v7_from_state(state, *, init=False):
-    """Read a complete v7 state. For a new v7 run reuse only the embedded frozen base."""
-    if "base.policy" not in state or int(state.get("trained_epoch", 0)) < 1:
-        raise ValueError("A trained v7 checkpoint is required")
-    base = FrozenReference(FrozenProposals(any(k.startswith("base.detector.verifier.") for k in state)))
-    if init:
-        base.load_state_dict({k[5:]: v for k, v in state.items() if k.startswith("base.")})
-    model = RAMSv7(base)
-    if not init:
-        model.load_state_dict(state)
-    return model

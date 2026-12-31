@@ -2,10 +2,8 @@
 from pathlib import Path
 
 import torch
-from torchvision.ops import nms
 
-from nets.archive_reference import corners
-from nets.rams_v7 import crowding, motion_paths
+from nets.temporal import crowding, motion_paths
 
 
 def trailing_mean(paths, values, window=32):
@@ -30,7 +28,6 @@ class TubeBank:
     @torch.no_grad()
     def __init__(self, base, bank, paths, batch_size, device):
         self.p, self.crops = bank.p, bank.patches
-        self.quality, self.matched = bank.quality, bank.matched
         ids = {}
         self.groups = torch.tensor([ids.setdefault(Path(p).parent, len(ids)) for p in paths])
         tracks, priors, rivals, masses = [], [], [], []
@@ -57,30 +54,3 @@ class TubeBank:
     def batch(self, rows, device):
         return tuple(x[rows].to(device, dtype=torch.float32) for x in
                      (self.p, self.crops, self.tracks, self.prior, self.scene))
-
-    def samples(self, batch_size):
-        # Moderate inverse-frequency weighting so one long easy video cannot
-        # supply the majority of every batch. IDs never enter the model.
-        freq = self.groups.bincount()[self.groups].float()
-        balanced = torch.multinomial(freq.rsqrt(), len(self), replacement=True)
-        return balanced.split(batch_size)
-
-
-@torch.no_grad()
-def predict_tubes(model, bank, batch_size, device):
-    model.eval()
-    output, confidence = [], []
-    for rows in torch.arange(len(bank)).split(batch_size):
-        features = bank.batch(rows, device)
-        boxes, logits, _, _ = model(*features)
-        scores = logits.sigmoid().cpu()
-        proposals = bank.p[rows].clone()
-        proposals[..., :4] = boxes.cpu()
-        keep = torch.zeros_like(scores)
-        for i, (row, score) in enumerate(zip(proposals, scores)):
-            valid = torch.where((row[:, 4] > 0) & (score >= .001))[0]
-            idx = valid[nms(corners(row[valid, :4]), score[valid], .65)]
-            keep[i, idx] = score[idx]
-        output.append(proposals)
-        confidence.append(keep)
-    return torch.cat(output), torch.cat(confidence)

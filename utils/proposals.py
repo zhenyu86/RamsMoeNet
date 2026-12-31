@@ -1,10 +1,12 @@
 """One-pass proposal extraction. Cache only small patches and geometry in RAM."""
 from pathlib import Path
+
+import numpy as np
 import torch
 from torch.utils.data import DataLoader
 from torchvision.ops import box_iou
-from nets.archive_reference import LAGS, corners
-from .data import dataset_for, detections
+from nets.reference import LAGS, corners
+from .data import dataset_for
 
 
 def history_indices(paths, shifts):
@@ -68,9 +70,10 @@ class ProposalBank:
 @torch.no_grad()
 def extract_bank(model, dataset, collate, split, batch_size, workers, device):
     loader = DataLoader(dataset, batch_size=batch_size, collate_fn=collate, shuffle=False,
-                        num_workers=workers, pin_memory=device.type == "cuda")
+                        num_workers=workers, pin_memory=device.type == "cuda",
+                        prefetch_factor=1 if workers else None)
     model.eval()
-    proposals, patches, shifts, quality, matched = [], [], [], [], []
+    proposals, patches, shifts, quality = [], [], [], []
     for step, (x, targets, _, _, _, motion) in enumerate(loader, 1):
         if split == "train" and getattr(dataset, "train_paths", None) is not None:
             # The supplied maps may use t+1 as well as t-1.
@@ -88,12 +91,9 @@ def extract_bank(model, dataset, collate, split, batch_size, workers, device):
             for row, gt in zip(boxes, targets):
                 if len(gt):
                     ious = box_iou(corners(row[:, :4]), corners(gt[:, :4]))
-                    best, index = ious.max(1)
-                    quality.append(best)
-                    matched.append(gt[index, :4])
+                    quality.append(ious.amax(1))
                 else:
                     quality.append(torch.zeros(len(row)))
-                    matched.append(torch.zeros(len(row), 4))
         if step == 1 or step % 100 == 0 or step == len(loader):
             print(f"Extract {split}: {step}/{len(loader)}")
     width = max(x.size(1) for x in proposals)
@@ -106,5 +106,16 @@ def extract_bank(model, dataset, collate, split, batch_size, workers, device):
 
     bank = ProposalBank(dataset.img_idx, join(proposals), join(patches), torch.cat(shifts),
                         join([q[None] for q in quality]) if quality else None)
-    bank.matched = join([m[None] for m in matched]) if matched else None
     return bank
+
+
+def build_bank(model, args, split, device):
+    dataset, collate = dataset_for(args.dataset, split)
+    if split != "train":
+        # Keep targets separate from the extraction inputs for validation/test.
+        annotations = dataset.anno_idx
+        dataset.anno_idx = [np.empty((0, 5), np.float32)] * len(annotations)
+    bank = extract_bank(model, dataset, collate, split, args.batch_size, args.num_workers, device)
+    if split != "train":
+        dataset.anno_idx = annotations
+    return bank, dataset

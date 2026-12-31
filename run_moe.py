@@ -14,8 +14,8 @@ from evaluate import evaluate_results
 from utils.decode import decode
 from nets.mixture import MixtureRAMS
 from nets.mixture_loss import mixture_loss, perturb, verify_loss
-from run_v7 import Selection as VideoValidation
-from utils.archive_bank import build_bank
+from utils.validation import VideoValidation
+from utils.proposals import build_bank
 from utils.benchmark import image_order, comparison, report_targets
 from utils.data import detections, suppress
 from utils.mixture import build_candidates, image_loader, match
@@ -28,25 +28,28 @@ def parse():
     p.add_argument("dataset", choices=["IRDST-H", "IRSTD-UAV"])
     p.add_argument("--save_dir", required=True)
     p.add_argument("--match_config")
-    p.add_argument("--batch_size", type=int, default=6)
-    p.add_argument("--rank_batch", type=int, default=32)
+    p.add_argument("--batch_size", type=int, default=128)
+    p.add_argument("--rank_batch", type=int, default=128)
     p.add_argument("--epochs", type=int, default=8)
     p.add_argument("--lr", type=float, default=3e-4)
-    p.add_argument("--num_workers", type=int, default=4 if torch.cuda.is_available() else 0)
+    p.add_argument("--num_workers", type=int, default=2 if torch.cuda.is_available() else 0)
     p.add_argument("--seed", type=int, default=2023)
-    p.set_defaults(moe=True, save_period=0)
     args = p.parse_args()
     if min(args.batch_size, args.rank_batch, args.epochs, args.lr) <= 0 or args.num_workers < 0:
         p.error("invalid training settings")
     return args
 
 
+def initial_weights(dataset):
+    path = Path("model_data", dataset + ".pth")
+    if path.is_file():
+        return path
+    # Existing training machines keep their local initializers in the original layout.
+    return Path("runs", dataset, "v8-01", "weights", "best.pth")
+
+
 def initialise(args):
-    source = Path("runs", args.dataset, "v8-01")
-    config = json.loads((source / "config.json").read_text())
-    if config["dataset"] != args.dataset or config["version"] != "v8":
-        raise ValueError("Initial experiment does not match requested dataset")
-    args.source = str(source / "weights/best.pth")
+    args.source = str(initial_weights(args.dataset))
     model = MixtureRAMS()
     args.fresh_verifier_tensors = model.warm_start(args.source)
     args.model = model.identity()
@@ -119,13 +122,20 @@ def adapt_detector(model, args, device):
 def adapt_graph(model, args, bank, device):
     ranker = model.reference.base.ranker
 
-    def objective(rows):
-        p, x, past, drift, valid, appearance = bank.batch(rows, device)
-        logits = ranker(p[..., :8], x[:, :, :3], past[..., :8], drift, valid, appearance)[0]
-        return verify_loss(logits, bank.quality[rows].to(device), p[..., 4] > 0)
-
+    # Chunk only the quadratic graph activations. Compute one global loss and
+    # optimizer update per requested batch, including the final partial batch.
     cap = max(1, 128000 // bank.p.size(1)**2)
-    batches = torch.randperm(len(bank)).split(min(args.rank_batch, cap))
+
+    def objective(rows):
+        scores = []
+        for chunk in rows.split(cap):
+            p, x, past, drift, valid, appearance = bank.batch(chunk, device)
+            logits, _, _ = ranker(p[..., :8], x[:, :, :3], past[..., :8], drift, valid, appearance)
+            scores.append(logits)
+        return verify_loss(torch.cat(scores), bank.quality[rows].to(device),
+                           (bank.p[rows, :, 4] > 0).to(device))
+
+    batches = torch.randperm(len(bank)).split(args.rank_batch)
     adapt([ranker.out, ranker.competition], batches, objective, args.lr, "Trajectory graph")
 
 
@@ -139,7 +149,7 @@ def predict(model, bank, args, device, *, baseline=False, report=None):
             boxes.append(inputs[0].cpu())
             scores.append(inputs[1][..., 0].cpu())
         else:
-            b, logits, gate, _ = model(*inputs)
+            b, logits, gate, _, _ = model(*inputs)
             boxes.append(b.cpu())
             scores.append(logits.sigmoid().masked_fill(inputs[1][..., 0] <= 0, 0.).cpu())
             gates.append(gate.cpu())
@@ -180,7 +190,7 @@ class Selection(VideoValidation):
         videos = self.by_video(ev.detections)
         ev.reset()
         macro = float(np.mean(list(videos.values()))) if videos else 0.
-        score = .9 * ap50 + .1 * macro
+        score = ap50
         if not np.isfinite([ap, ap50, ap75, macro]).all():
             raise ValueError("Nonfinite validation metrics")
         print(f"Epoch {epoch} AP50={ap50:.5f} AP75={ap75:.5f} AP={ap:.5f} "
@@ -197,16 +207,17 @@ class Selection(VideoValidation):
         with self.gates.open("a") as f:
             print(epoch, *usage, sep=",", file=f)
         print("Mean expert weights on retained boxes", usage[3:])
-        key = (score, ap50, ap75, ap)
+        key = (ap50, ap75, macro, ap)
         improved = self.best is None or key > self.best
         if improved:
             self.best = key
         state = dict(method="moe", identity=args.model, dataset=args.dataset, epoch=epoch,
                      model=model.state_dict(), anchor_ap50=float(self.anchor))
-        save_epoch(self.root, state, epoch, improved, ap=True)
+        save_epoch(self.root, state, epoch, improved)
 
 
 def train(args, device):
+    print(f"Image batch={args.batch_size} graph/expert batch={args.rank_batch}")
     model = initialise(args).to(device).eval()
     logs = Path(prepare_run(args, args.dataset))
     adapt_detector(model, args, device)
