@@ -33,7 +33,7 @@ evaluate() {
     local mode=$1 split=val
     shift
     if [[ $tag == IRDST-H && $mode == eval ]]; then split=test; fi
-    [[ -s $run/weights/best.pth ]] || { echo "Missing trained weight in $run" >&2; return 1; }
+    [[ -s $run/weights/best.pth || ( $name == RamsMoeNet && -s docs/results/$tag/RamsMoeNet/weights/best.pth ) ]] || { echo "Missing trained weight in $run" >&2; return 1; }
     mkdir -p "$run/eval/$split"
     "$py" "$entry" "$mode" "$tag" "$@" --save_dir "$run" 2>&1 | tee "$run/eval/$split/eval.log"
 }

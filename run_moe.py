@@ -4,7 +4,8 @@ import csv
 from copy import deepcopy
 import json
 from pathlib import Path
-from utils.paths import DATA_ROOT
+from utils.paths import DATA_ROOT, PROJECT_ROOT
+from utils.paper import load_paper
 import random
 
 import numpy as np
@@ -264,16 +265,22 @@ def train(args, device):
 def evaluate(args, device):
     root = Path(args.save_dir)
     weights = root / "weights/best.pth"
-    state = torch.load(weights, map_location="cpu", weights_only=True)
-    summary = json.loads((root / "summary.json").read_text())
-    config = json.loads((root / "config.json").read_text())
     model = MixtureRAMS()
-    if (state.get("method") != "moe" or state["dataset"] != args.dataset
-            or state["identity"] != config["settings"]["model"]
-            or state["identity"]["architecture"] != model.identity()["architecture"]
-            or state["epoch"] != summary["best_epoch"]):
-        raise ValueError("Model, dataset or best epoch mismatch")
-    model.load_state_dict(state["model"], strict=True)
+    archived = PROJECT_ROOT / "docs/results" / args.dataset / "RamsMoeNet" / "weights/best.pth"
+    if (root.name == "RamsMoeNet" and (PROJECT_ROOT / "docs/results/manifest.json").exists()
+            and (not weights.exists() or weights.read_bytes() == archived.read_bytes())):
+        state = load_paper(PROJECT_ROOT, args.dataset, model)
+        weights = archived
+    else:
+        state = torch.load(weights, map_location="cpu", weights_only=True)
+        summary = json.loads((root / "summary.json").read_text())
+        config = json.loads((root / "config.json").read_text())
+        if (state.get("method") != "moe" or state["dataset"] != args.dataset
+                or state["identity"] != config["settings"]["model"]
+                or state["identity"]["architecture"] != model.identity()["architecture"]
+                or state["epoch"] != summary["best_epoch"]):
+            raise ValueError("Model, dataset or best epoch mismatch")
+        model.load_state_dict(state["model"], strict=True)
     print(f"Using MixtureRAMS epoch {state['epoch']} from {weights}")
     model.to(device).eval()
     split = "test" if args.dataset == "IRDST-H" and args.action == "eval" else "val"

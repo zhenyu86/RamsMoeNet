@@ -10,6 +10,9 @@ import shutil
 import subprocess
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from utils.paper import verify_digest
+
 from sync_results import ROOT, REMOTE, SPLITS, training, evaluation, read
 
 NAME = "RamsMoeNet"
@@ -70,6 +73,8 @@ def validate(run, tag, report):
                 raise ValueError(f"评测记录不一致 {run}/{split}/{name}")
     digest(run / BEST)
     state = torch.load(run / BEST, map_location="cpu", weights_only=True)
+    from nets.mixture import MixtureRAMS
+    MixtureRAMS().load_state_dict(state["model"], strict=True)
     if (state["dataset"] != tag or state["method"] != "moe" or
             state["epoch"] != report["summary"]["best_epoch"] or
             state["identity"] != cfg["settings"]["model"] or not state["model"]):
@@ -87,7 +92,11 @@ def check_idle(folder):
 
 def plan():
     runs, archive, obsolete = {}, {}, {}
+    initializers = json.loads(read(ROOT / "model_data", "sha256.json"))
     for tag, old in SOURCE.items():
+        initializer = Path("model_data", tag + ".pth")
+        verify_digest(ROOT / initializer, initializers[initializer.name])
+        archive[initializer] = ROOT / initializer
         folder = ROOT / "runs" / tag
         run = folder / old
         if not run.exists():
@@ -215,7 +224,7 @@ def main():
     if git(ROOT, "branch", "--show-current") != "main" or git(ROOT, "status", "--porcelain"):
         raise ValueError("请先检查 main 分支和工作区改动")
     runs, files, obsolete = plan()
-    print("仅上传论文权重、训练统计和预测报告。确认旧实验目录可永久删除后输入 ARCHIVE。")
+    print("核验两份初始化权重，上传两份最佳权重、训练统计和预测报告。确认旧实验目录可永久删除后输入 ARCHIVE。")
     if input("> ").strip() != "ARCHIVE":
         return
     publish(files)

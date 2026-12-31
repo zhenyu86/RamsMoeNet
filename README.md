@@ -17,7 +17,19 @@ git clone git@github.com:zhenyu86/RamsMoeNet.git
 cd RamsMoeNet
 ```
 
-准备两套本地初始化权重 `model_data/IRDST-H.pth` 和 `model_data/IRSTD-UAV.pth`。已有训练机可以继续使用各自的 `runs/<数据集>/v8-01/weights/best.pth`，代码会自动查找。每份权重对应一个数据集，请按名称保存。Git 仅同步代码、配置和实验报告。数据和运动图优先从项目内 `data/` 读取，其次从同级 `../data/` 读取。
+克隆后，训练直接读取 `model_data/IRDST-H.pth` 和 `model_data/IRSTD-UAV.pth`。训练机完成论文归档后，正式权重随 Git 放在 `docs/results/<数据集>/RamsMoeNet/weights/best.pth`。使用 `python scripts/check_weights.py` 核对四个权重，`bash scripts/moe.sh eval both RamsMoeNet` 可以直接评测。新训练请另取实验名，例如 `bash scripts/moe.sh start both repro-01`。
+
+数据集统一放在仓库上一级，父目录结构如下。多个算法可以共用这份数据。
+
+```text
+infrared_recognition/
+├── RamsMoeNet/
+└── data/
+    ├── IRDST-H/
+    ├── IRSTD-UAV/
+    ├── motion_difference_map_IRDST-H/
+    └── motion_difference_map_IRSTD-UAV/
+```
 
 ### 2. 创建环境
 
@@ -96,7 +108,7 @@ python scripts/archive_paper.py
 
 工具核对两套实验的初始化指纹、训练曲线、最佳轮次、指标和预测，预览待清理目录。输入 ARCHIVE 后使用隔离的 Git 工作区提交两套 best.pth、配置、指标和评测文件。重新克隆远端并逐文件校验 SHA-256 后才更名、清理。同步后的其他机器在项目根目录执行 `python scripts/archive_paper.py --restore` 恢复到 runs。归档保留原始配置中的历史路径，评测使用当前目录。
 
-清理范围为两套数据下识别出的旧实验目录，包括其中的日志与权重。原版过程日志保留在训练机，数据集及两份初始化权重单独存放。旧实验代码与报告仍可由 Git 历史追溯。GitHub 私有仓库存放两套正式权重和数值报告，独立的原始数据集约 41 GiB，须在本地保留。
+清理范围为两套数据下识别出的旧实验目录，包括其中的日志与权重。原版过程日志保留在训练机，两份初始化权重随仓库同步。旧实验代码与报告仍可由 Git 历史追溯。GitHub 私有仓库存放两套正式权重和数值报告，独立的原始数据集约 41 GiB，须在本地保留。
 
 ## 网络与复现条件
 
