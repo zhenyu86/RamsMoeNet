@@ -63,28 +63,40 @@ python -m scripts.check_moe
 
 ```bash
 conda activate mpr
-CUDA_VISIBLE_DEVICES=0 bash scripts/moe.sh start both moe-repro-01
+CUDA_VISIBLE_DEVICES=0 bash scripts/moe.sh start both RamsMoeNet
 ```
 
 旧命令中的 `parallel` 也按 `both` 顺序执行。
 
-单独启动可将 `both` 换成 `irdst-h` 或 `irstd-uav`。两组实验各自写入 `runs/<数据集>/moe-repro-01/`，仅保留验证选中的 `weights/best.pth`。原有实验目录会触发同名保护。
+单独启动可将 `both` 换成 `irdst-h` 或 `irstd-uav`。两组实验各自写入 `runs/<数据集>/RamsMoeNet/`，仅保留验证选中的 `weights/best.pth`。原有实验目录会触发同名保护。
 
 ### 5. 监控与对比
 
 ```bash
-bash scripts/moe.sh status both moe-repro-01
-tail -f runs/{IRDST-H,IRSTD-UAV}/moe-repro-01/train.log
+bash scripts/moe.sh status both RamsMoeNet
+tail -f runs/{IRDST-H,IRSTD-UAV}/RamsMoeNet/train.log
 ```
 
 出现 Finished 后，查看两份对比表。表内采用百分数，最后一列是相对 MPR-Net 论文的 AP50 差值，单位为百分点。
 
 ```bash
-cat runs/IRDST-H/moe-repro-01/eval/test/comparison.csv
-cat runs/IRSTD-UAV/moe-repro-01/eval/val/comparison.csv
+cat runs/IRDST-H/RamsMoeNet/eval/test/comparison.csv
+cat runs/IRSTD-UAV/RamsMoeNet/eval/val/comparison.csv
 ```
 
-重新评测当前架构的最佳模型可执行 `bash scripts/moe.sh eval both moe-repro-01`。上一版实验报告对应 `docs/results/IRDST-H/moe-b256finall2` 和 `docs/results/IRSTD-UAV/moe-b128finall2`。独立定位分支实验 moe-single-01 的报告保留用于对照，其检查点可使用提交 `3ae2de8` 评测。
+重新评测当前架构的最佳模型可执行 `bash scripts/moe.sh eval both RamsMoeNet`。正式报告统一放在 `docs/results/<数据集>/RamsMoeNet/`，历史实验名记录在归档清单中。
+
+## 训练机归档论文结果
+
+停止训练进程，激活 mpr，在项目根目录执行以下命令。
+
+```bash
+python scripts/archive_paper.py
+```
+
+工具核对两套实验的初始化指纹、训练曲线、最佳轮次、指标和预测，预览待清理目录。输入 ARCHIVE 后使用隔离的 Git 工作区提交两套 best.pth、配置、指标和评测文件。重新克隆远端并逐文件校验 SHA-256 后才更名、清理。同步后的其他机器在项目根目录执行 `python scripts/archive_paper.py --restore` 恢复到 runs。归档保留原始配置中的历史路径，评测使用当前目录。
+
+清理范围为两套数据下识别出的旧实验目录，包括其中的日志与权重。原版过程日志保留在训练机，数据集及两份初始化权重单独存放。旧实验代码与报告仍可由 Git 历史追溯。GitHub 私有仓库存放两套正式权重和数值报告，独立的原始数据集约 41 GiB，须在本地保留。
 
 ## 网络与复现条件
 
@@ -98,7 +110,7 @@ cat runs/IRSTD-UAV/moe-repro-01/eval/val/comparison.csv
 在训练机的项目根目录执行以下命令。需要能通过 SSH 写入私有仓库。无需 GPU 或额外的 Python 库。
 
 ```bash
-python scripts/sync_results.py moe-repro-01 --push
+python scripts/sync_results.py RamsMoeNet --push
 ```
 
 省略实验名时查找两个数据集下所有 MoE 实验。去掉 `--push` 可以只预览。请在训练结束或进程停止后执行。中断的实验会保留已有的有效指标。缺少正式评测时会提示，不能把训练中的最佳验证值当作测试结果。

@@ -19,7 +19,7 @@ case "$dataset" in
     *) usage ;;
 esac
 if (( $# >= 2 )); then shift 2; elif (( $# )); then shift; fi
-name=moe-single-01
+name=RamsMoeNet
 if (( $# )) && [[ $1 != -* ]]; then name=$1; shift; fi
 [[ $name =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] || usage
 for arg in "$@"; do

@@ -36,9 +36,8 @@ def comparison(out, dataset, epoch, version_name="moe"):
     rows = [["model", *cols, "delta_AP50_vs_paper_pp"],
             ["MPR-Net paper", *(paper.get(k, "") for k in cols), "0.00"]]
     sources = [("MPR-Net official", Path("../MPR-Net/results", f"official_{dataset}_seed1"))]
-    previous = {"IRDST-H": "moe-b256finall2", "IRSTD-UAV": "moe-b128finall2"}[dataset]
     reports = Path(__file__).resolve().parents[1] / "docs/results"
-    sources.append((previous, reports / dataset / previous / "eval" / out.name))
+    sources.append(("RamsMoeNet paper run", reports / dataset / "RamsMoeNet" / "eval" / out.name))
     sources.append((f"{version_name} epoch {epoch}", out))
     for label, folder in sources:
         path = folder / "metrics.txt"
