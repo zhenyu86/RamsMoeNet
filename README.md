@@ -110,7 +110,7 @@ python scripts/archive_paper.py
 在训练机的项目根目录执行以下命令。需要能通过 SSH 写入私有仓库。无需 GPU 或额外的 Python 库。
 
 ```bash
-python scripts/sync_results.py RamsMoeNet --push
+python scripts/sync_results.py --push
 ```
 
 省略实验名时查找两个数据集下所有 MoE 实验。去掉 `--push` 可以只预览。请在训练结束或进程停止后执行。中断的实验会保留已有的有效指标。缺少正式评测时会提示，不能把训练中的最佳验证值当作测试结果。

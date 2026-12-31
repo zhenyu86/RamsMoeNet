@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 import re
 import shutil
@@ -113,7 +114,11 @@ def plan():
             if item == run or not re.fullmatch(r"(?:moe|mode|v[1-8]|unified|rams)[_-][a-zA-Z0-9_.-]+", item.name):
                 continue
             check_idle(item)
-            if item.name == "v8-01":
+            if not any((item / name).is_file() for name in
+                       ("config.json", "train.log", "train.pid", BEST)):
+                print("保留无法识别的目录", item)
+                continue
+            if item.name == "v8-01" and (item / BEST).exists():
                 init = ROOT / "model_data" / (tag + ".pth")
                 if not init.exists():
                     copy_verified(item / BEST, init)
@@ -205,6 +210,10 @@ def main():
     if args.restore:
         restore()
         return
+    if git(ROOT, "remote", "get-url", "origin") != REMOTE:
+        raise ValueError("origin 与私有仓库地址不一致，请检查 git remote -v")
+    if git(ROOT, "branch", "--show-current") != "main" or git(ROOT, "status", "--porcelain"):
+        raise ValueError("请先检查 main 分支和工作区改动")
     runs, files, obsolete = plan()
     print("仅上传论文权重、训练统计和预测报告。确认旧实验目录可永久删除后输入 ARCHIVE。")
     if input("> ").strip() != "ARCHIVE":
@@ -227,4 +236,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, RuntimeError, KeyError, OSError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"整理中止，请检查提示后重试：{exc}")
